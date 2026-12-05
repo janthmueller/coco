@@ -1,5 +1,6 @@
 """Check shared version metadata and qualify an exact public release snapshot."""
 
+import json
 import os
 import re
 import subprocess
@@ -19,6 +20,14 @@ _SNAPSHOT = re.compile(
     rf"Publish snapshot ([0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}})\n\n"
     rf"Snapshot-Export: v1\nPublic-Release-Version: ({_NORMAL_VERSION})"
 )
+_REPO = "janthmueller/coco"
+_MAIN = "refs/heads/main"
+_CRATE = "codex-coordinator"
+_PLATFORMS = ("coco-linux-ubuntu-22.04-x86_64", "coco-macos-15-arm64")
+
+
+class SkipRelease(Exception):
+    """The push does not warrant starting a new public release."""
 
 
 def check_version(channel, version, tag, manifest, lock):
@@ -30,10 +39,10 @@ def check_version(channel, version, tag, manifest, lock):
     package = manifest.get("package", {})
     roots = [
         item for item in lock.get("package", [])
-        if item.get("name") == "codex-coordinator" and "source" not in item
+        if item.get("name") == _CRATE and "source" not in item
     ]
     if (
-        package.get("name") != "codex-coordinator"
+        package.get("name") != _CRATE
         or package.get("version") != version
         or len(roots) != 1
         or roots[0].get("version") != version
@@ -67,35 +76,141 @@ def check_snapshot(requested, dispatched, checked_out, current_main, message, ma
     return version, tag, notes
 
 
-def git(*args):
-    return subprocess.run(["git", *args], check=True, capture_output=True, text=True, timeout=30).stdout.strip()
-
-
-def main():
-    if os.environ.get("GITHUB_REPOSITORY") != "janthmueller/coco" or os.environ.get("GITHUB_REF") != "refs/heads/main":
+def select_request(env, event=None):
+    if env.get("GITHUB_REPOSITORY") != _REPO or env.get("GITHUB_REF") != _MAIN:
         raise ValueError("release requires public CoCo main")
-    if os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
-        raise ValueError("release requires a manual dispatch")
-    tip, separator, ref = git("ls-remote", "--exit-code", "--heads", "origin", "refs/heads/main").partition("\t")
-    if not separator or ref != "refs/heads/main":
+    event_name = env.get("GITHUB_EVENT_NAME")
+    if event_name == "workflow_dispatch":
+        return env.get("RELEASE_SNAPSHOT", ""), None
+    if event_name != "push":
+        raise ValueError("release requires a manual dispatch or a public snapshot push")
+    if env.get("COCO_AUTO_RELEASE_ENABLED") != "true":
+        raise SkipRelease("automatic public releases are disabled")
+    dispatched = env.get("GITHUB_SHA", "")
+    if (not isinstance(event, dict) or event.get("ref") != _MAIN
+            or event.get("after") != dispatched or _OID.fullmatch(dispatched) is None):
+        raise ValueError("the push event does not match the selected public main revision")
+    if any(event.get(flag) is not False for flag in ("forced", "created", "deleted")):
+        raise SkipRelease("not a normal push to existing public main")
+    before = event.get("before")
+    if not isinstance(before, str) or _OID.fullmatch(before) is None or before in ("0" * 40, dispatched):
+        raise ValueError("could not establish the previous public main tip")
+    return dispatched, before
+
+
+def check_automatic_shape(before, message, commit):
+    # cat-file retains the parent header even when checkout is shallow.
+    headers = commit.partition("\n\n")[0].splitlines()
+    parents = [line.removeprefix("parent ") for line in headers if line.startswith("parent ")]
+    if parents != [before]:
+        raise SkipRelease("the push did not add exactly one snapshot to the previous main tip")
+    if _SNAPSHOT.fullmatch(message.rstrip("\n")) is None:
+        raise SkipRelease("the snapshot does not contain a release-eligible package")
+
+
+def publication_status(version, has_tag, releases, crate_versions):
+    tag = f"v{version}"
+    matches = [release for release in releases if release["tag_name"] == tag]
+    if len(matches) > 1:
+        raise ValueError(f"multiple releases found for {tag}")
+    has_crate = version in crate_versions
+    if has_tag or matches or has_crate:
+        expected_assets = {"Cargo.lock"}
+        for platform in _PLATFORMS:
+            archive = f"{platform}-{tag}.tar.gz"
+            expected_assets.update((archive, f"{archive}.sha256"))
+        if has_tag and has_crate and matches:
+            release = matches[0]
+            uploaded = {asset["name"] for asset in release["assets"] if asset.get("state") == "uploaded"}
+            if release["draft"] is False and release["prerelease"] is False and expected_assets <= uploaded:
+                return "published"
+        return "partial"
+
+    delivered = set(crate_versions)
+    delivered.update(release["tag_name"][1:] for release in releases
+                     if release["tag_name"].startswith("v") and release["draft"] is False
+                     and release["prerelease"] is False)
+    wanted = tuple(map(int, version.split(".")))
+    if any(_CHANNEL_VERSIONS["stable"].fullmatch(item) and tuple(map(int, item.split("."))) > wanted
+           for item in delivered):
+        return "older"
+    return "new"
+
+
+def command(*args):
+    return subprocess.run(args, check=True, capture_output=True, text=True, timeout=30).stdout.strip()
+
+
+def git(*args):
+    return command("git", *args)
+
+
+def current_main():
+    tip, separator, ref = git("ls-remote", "--exit-code", "--heads", "origin", _MAIN).partition("\t")
+    if not separator or ref != _MAIN or _OID.fullmatch(tip) is None:
         raise ValueError("could not establish the public main tip")
-    requested = os.environ.get("RELEASE_SNAPSHOT", "")
+    return tip
+
+
+def read_publication_status(version, tag):
+    has_tag = bool(git("ls-remote", "--refs", "origin", f"refs/tags/{tag}"))
+    pages = json.loads(command("gh", "api", "--paginate", "--slurp", f"repos/{_REPO}/releases?per_page=100"))
+    if not isinstance(pages, list) or not pages or not all(isinstance(page, list) for page in pages):
+        raise ValueError("GitHub returned an invalid release inventory")
+    releases = [entry for page in pages for entry in page]
+    index = command("curl", "--fail", "--silent", "--show-error", "--max-time", "20",
+                    "--user-agent", "CoCo release workflow", "https://index.crates.io/co/de/codex-coordinator")
+    items = [json.loads(line) for line in index.splitlines()]
+    if not items or not all(item.get("name") == _CRATE and isinstance(item.get("vers"), str) for item in items):
+        raise ValueError("crates.io returned an invalid version inventory")
+    return publication_status(version, has_tag, releases, {item["vers"] for item in items})
+
+
+def require_new_release(status, tag):
+    if status == "published":
+        raise SkipRelease(f"{tag} is already published on GitHub and crates.io")
+    if status == "older":
+        raise SkipRelease(f"a newer public version than {tag} already exists")
+    if status != "new":
+        raise ValueError(f"{tag} has existing or incomplete publication state; inspect it before proceeding")
+
+
+def main(before_publish):
+    event = None
+    if os.environ.get("GITHUB_EVENT_NAME") == "push" and os.environ.get("COCO_AUTO_RELEASE_ENABLED") == "true":
+        event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
+    requested, before = select_request(os.environ, event)
+    if before_publish and before is None and os.environ.get("RELEASE_PUBLISH_REQUESTED") != "true":
+        raise ValueError("a manual publication must be explicitly requested")
+    message = git("show", "-s", "--format=%B", "HEAD")
+    if before is not None:
+        check_automatic_shape(before, message, git("cat-file", "-p", "HEAD"))
     version, tag, notes = check_snapshot(
-        requested, os.environ.get("GITHUB_SHA", ""), git("rev-parse", "HEAD"), tip,
-        git("show", "-s", "--format=%B", "HEAD"),
+        requested, os.environ.get("GITHUB_SHA", ""), git("rev-parse", "HEAD"), current_main(), message,
         tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8")),
         tomllib.loads(Path("Cargo.lock").read_text(encoding="utf-8")),
         Path("CHANGELOG.md").read_text(encoding="utf-8"),
     )
+    if before is not None or before_publish:
+        require_new_release(read_publication_status(version, tag), tag)
+    if before_publish and current_main() != requested:
+        raise ValueError("public main changed while checking publication availability")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         print(f"sha={requested}\nversion={version}\ntag={tag}", file=output)
     Path(os.environ["RELEASE_NOTES_FILE"]).write_text(notes + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] not in ([], ["--before-publish"]):
+        sys.exit("usage: release_checks.py [--before-publish]")
+    before_publish = sys.argv[1:] == ["--before-publish"]
     try:
-        main()
+        main(before_publish)
+    except SkipRelease as skip:
+        if before_publish:
+            sys.exit(f"Not publishing: {skip}.")
+        print(f"Skipped: {skip}.")
     except ValueError as error:
         sys.exit(f"Release verification failed: {error}")
-    except (OSError, KeyError, subprocess.SubprocessError):
-        sys.exit("Release verification could not read the public tip or its metadata.")
+    except (AttributeError, OSError, KeyError, TypeError, subprocess.SubprocessError):
+        sys.exit("Release verification could not read the public tip, its metadata or the publication inventory.")

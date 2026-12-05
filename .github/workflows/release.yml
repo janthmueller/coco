@@ -1,6 +1,8 @@
 name: Release public snapshot
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       snapshot:
@@ -25,8 +27,13 @@ defaults:
 
 jobs:
   verify:
-    if: github.repository == 'janthmueller/coco' && github.ref == 'refs/heads/main'
+    if: >-
+      github.repository == 'janthmueller/coco' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'push' && vars.COCO_AUTO_RELEASE_ENABLED == 'true' &&
+         github.event.forced == false && github.event.created == false && github.event.deleted == false))
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       sha: ${{ steps.qualified.outputs.sha }}
       version: ${{ steps.qualified.outputs.version }}
@@ -40,14 +47,19 @@ jobs:
       - name: Require the reviewed Forgejo-stamped public snapshot
         id: qualified
         env:
+          GH_TOKEN: ${{ github.token }}
+          COCO_AUTO_RELEASE_ENABLED: ${{ vars.COCO_AUTO_RELEASE_ENABLED }}
           RELEASE_SNAPSHOT: ${{ inputs.snapshot }}
           RELEASE_NOTES_FILE: ${{ runner.temp }}/coco-release-notes.md
-        run: |
-          python3 -B .github/scripts/check_advisory_exceptions.py
-          python3 -B .github/scripts/release_checks.py
+        run: python3 -B .github/scripts/release_checks.py
+
+      - name: Require current dependency-exception policy for a selected package
+        if: steps.qualified.outputs.sha != ''
+        run: python3 -B .github/scripts/check_advisory_exceptions.py
 
   binaries:
     needs: verify
+    if: needs.verify.outputs.sha != ''
     uses: ./.github/workflows/binaries.yml
     with:
       sha: ${{ needs.verify.outputs.sha }}
@@ -55,6 +67,7 @@ jobs:
 
   package:
     needs: verify
+    if: needs.verify.outputs.sha != ''
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -75,7 +88,10 @@ jobs:
 
   publish:
     needs: [verify, binaries, package]
-    if: inputs.publish
+    if: >-
+      needs.verify.outputs.sha != '' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.publish == true) ||
+       (github.event_name == 'push' && vars.COCO_AUTO_RELEASE_ENABLED == 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment:
@@ -84,8 +100,9 @@ jobs:
     permissions:
       contents: write
     env:
+      COCO_AUTO_RELEASE_ENABLED: ${{ vars.COCO_AUTO_RELEASE_ENABLED }}
+      RELEASE_PUBLISH_REQUESTED: ${{ inputs.publish == true }}
       RELEASE_SNAPSHOT: ${{ needs.verify.outputs.sha }}
-      RELEASE_VERSION: ${{ needs.verify.outputs.version }}
       RELEASE_TAG: ${{ needs.verify.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -115,7 +132,6 @@ jobs:
           ARCHIVE_DIR: ${{ runner.temp }}/coco-archives
         run: |
           python3 -B .github/scripts/check_advisory_exceptions.py
-          python3 -B .github/scripts/release_checks.py
           files=()
           for platform in coco-linux-ubuntu-22.04-x86_64 coco-macos-15-arm64; do
             archive="$platform-$RELEASE_TAG.tar.gz"
@@ -123,15 +139,7 @@ jobs:
             test "$(cd "$ARCHIVE_DIR" && sha256sum "$archive")" = "$(<"$ARCHIVE_DIR/$checksum")"
             files+=("$ARCHIVE_DIR/$archive" "$ARCHIVE_DIR/$checksum")
           done
-          existing_tag=$(git ls-remote --refs origin "refs/tags/$RELEASE_TAG")
-          existing_release=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
-            --jq ".[] | select(.tag_name == \"$RELEASE_TAG\") | .id")
-          if [ -n "$existing_tag" ] || [ -n "$existing_release" ]; then
-            echo 'This tag or release already exists. Inspect it; this workflow never overwrites it.' >&2
-            exit 1
-          fi
-          curl --fail --silent --show-error --max-time 20 https://index.crates.io/co/de/codex-coordinator |
-            jq -se --arg version "$RELEASE_VERSION" 'length > 0 and all(.[]; .name == "codex-coordinator" and .vers != $version)' >/dev/null
+          python3 -B .github/scripts/release_checks.py --before-publish
           gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
             -f ref="refs/tags/$RELEASE_TAG" -f sha="$RELEASE_SNAPSHOT" >/dev/null
           gh release create "$RELEASE_TAG" "${files[@]}" Cargo.lock \
