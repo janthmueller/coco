@@ -1,0 +1,121 @@
+---
+title: Monitor usage and set limits
+description: Watch CPU, memory, model usage, and account quota, then set workspace limits.
+---
+
+See what your agents consume as you run them in parallel. On supported Linux
+systems, you can also limit how much of your machine each workspace uses.
+
+## Watch CPU and memory
+
+```bash
+coco status -r
+coco status -afr
+```
+
+`-r` adds resource measurements, `-a` includes all repositories, and
+`-f` keeps the display updated. For one workspace:
+
+```bash
+coco status fix/login -fr
+```
+
+Memory shows current use, CPU shows recent usage, and `PROCS` counts processes.
+Measurements come from the Linux machine running the workspace, including an
+assigned worker. A dash means a reading is unavailable, for example when the
+worker cannot be reached. For details, see [Resource accounting](../../reference/resources/).
+
+## Watch tokens and cost
+
+```bash
+coco status -u
+coco status fix/login -fu
+coco status -afu
+```
+
+`-u` adds total tokens, context-window use, and cost information when Codex
+provides one. Select one workspace for the token breakdown. Combine it with
+`-r` when you want model and machine usage in the same view:
+
+```bash
+coco status fix/login -fru
+```
+
+For a larger workspace set, add `-t` to keep slash-separated names together in
+a tree. For example, `coco status -aftru` follows resources and model usage
+across repository and workspace groups.
+
+A dash means the value is unavailable. A cost dash does not mean the work was
+free. After a coordinator restart, saved token values are marked
+`last seen` until Codex reports an update.
+
+## Check your Codex quota
+
+```bash
+coco status -q
+coco status -afq
+```
+
+`-q` adds the remaining limits for your active Codex account, such as the
+five-hour and weekly windows. The quota applies across your conversations, so
+CoCo prints it once rather than beside every workspace. `-f` keeps it updated,
+and `-a` can show all workspaces in the same view.
+
+Account quota and workspace token usage answer different questions. Combine
+`-q` with `-u` when you want both:
+
+```bash
+coco status fix/login -fqu
+```
+
+If the current Codex login cannot provide account limits, status remains
+available and shows the quota as unavailable.
+
+## Set workspace limits
+
+Limits are off by default. They require Linux with cgroup v2 and a compatible
+systemd user session on the home or worker running the workspace. Check the
+desired settings and whether they are applied with:
+
+```bash
+coco limits show fix/login
+```
+
+For example, start slowing memory allocation above 2 GiB and cap total CPU
+usage at two logical cores:
+
+```bash
+coco limits set fix/login --memory-high 2GiB --cpu-max 2
+```
+
+You can also set a hard memory ceiling and a combined process/thread limit:
+
+```bash
+coco limits set fix/login --memory-max 4GiB --tasks-max 512
+```
+
+Choose values appropriate to your project. Reaching a hard memory ceiling
+can terminate workspace processes; `--memory-high` is a gentler first
+control. For a workspace stored on a named home, run the same commands with
+`coco --home NAME limits ...`.
+
+## Change or remove limits
+
+```bash
+coco limits set fix/login --cpu-max 1.5
+coco limits set fix/login --clear memory-max
+coco limits reset fix/login
+```
+
+On the home, most changes apply immediately. Removing an active CPU cap takes
+effect on the next start. A hard memory limit below current use is rejected.
+
+On a worker, limits apply when the workspace's executor starts. To change
+them after a start, finish the turn and run `coco runtime stop fix/login`
+first. The next `send` or `jump` starts the executor with the updated limits.
+If the worker can't verify the configured limits, CoCo won't start the
+executor without them.
+
+See the [CLI reference](../../reference/cli/#resource-limits) for all settings,
+including relative CPU priority, and [Resource accounting](../../reference/resources/)
+for measurement and token details.

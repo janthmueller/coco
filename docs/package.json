@@ -1,0 +1,26 @@
+{
+  "name": "coco-docs",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.21.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "astro build && node ./scripts/verify-export.mjs",
+    "check": "astro check",
+    "dev": "astro dev",
+    "preview": "node ./scripts/serve-export.mjs",
+    "start": "astro dev",
+    "verify": "node ./scripts/verify-export.mjs"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "0.41.10",
+    "astro": "7.2.10"
+  },
+  "devDependencies": {
+    "@astrojs/check": "0.9.10",
+    "typescript": "6.0.3"
+  }
+}

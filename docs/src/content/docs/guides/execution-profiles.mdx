@@ -1,0 +1,107 @@
+---
+title: Models and profiles
+description: Choose one model or apply a reusable Codex configuration to a workspace.
+---
+
+Choose the model for a workspace and save recurring settings in a **profile**.
+A profile can group reasoning effort, approvals, instructions, and available
+tools so you can reuse them across workspaces.
+
+## List available models
+
+With `cocod` running, ask the connected Codex installation for its current
+model catalog:
+
+```bash
+coco model list
+```
+
+`coco model ls` is the equivalent short spelling.
+
+The output shows the value to pass as `--model`, its display name, whether it
+is the default, and the reasoning efforts it advertises. For scripts, use:
+
+```bash
+coco model list --json
+```
+
+## Select a model
+
+Choose a model when you create the workspace:
+
+```bash
+coco create refactor/cache --model gpt-6.1-sol
+```
+
+Without `--model`, Codex selects the model from its normal configuration.
+CoCo does not maintain a separate model catalog or alias list.
+
+## Save reusable settings
+
+Save a named configuration file next to your normal Codex configuration:
+
+```toml title="~/.codex/dev.config.toml"
+model_reasoning_effort = "high"
+approval_policy = "on-request"
+sandbox_mode = "workspace-write"
+```
+
+For a profile named `dev`, the filename must be `dev.config.toml` below
+`$CODEX_HOME`, normally `~/.codex`. The file itself is the configuration layer;
+do not wrap it in a `[profiles.dev]` table. Use keys supported by your installed
+Codex version; the [Codex configuration
+reference](https://developers.openai.com/codex/config-reference) lists the
+available settings.
+
+## Apply a profile
+
+```bash
+coco create refactor/cache \
+  --base main \
+  --profile dev
+```
+
+The special profile name `default` uses Codex's normal base configuration and
+does not require `default.config.toml`.
+
+When you copy a conversation, an `approval_policy` set in the new workspace's
+profile takes precedence over the source conversation's policy. If the new
+profile does not set one, Codex can inherit it from the source.
+
+## Combine a profile and model
+
+An explicit model overrides a model named inside the profile. Every other
+profile setting still applies:
+
+```bash
+coco create refactor/cache \
+  --profile dev \
+  --model gpt-6.1-sol
+```
+
+## Keep profile files stable
+
+CoCo records which named profile was applied when the workspace was created.
+When a command needs to load that conversation again, CoCo checks that the
+parsed profile still matches. If you changed or removed its settings, `send`
+and `jump` refuse to load it. Comments and formatting do not affect this check.
+`list` and `status` do not load the conversation or run this check.
+
+When you want different settings, create another profile name and use it for a
+new workspace. CoCo checks the named profile file, not Codex's base
+configuration layer. If you change the base configuration, inherited settings
+can therefore change the next time a workspace is loaded. Put settings that
+must stay fixed explicitly in the named profile.
+
+## Keep provider settings available
+
+A model provider is the service supplying the model, such as OpenAI. With
+tested Codex 0.169.0 and 0.171.0, an existing conversation keeps its saved
+provider when resumed, even if your main configuration selects another one.
+Keep that provider's configuration and credentials available. `--model`
+selects a model, not a different provider.
+
+Codex 0.166.0 requires the conversation's provider to match the main
+configuration. If it reports a mismatch, stop active work, set that provider
+in your main Codex configuration, and restart `cocod`. Leave the workspace's
+saved profile unchanged.

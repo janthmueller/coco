@@ -1,0 +1,1046 @@
+---
+title: Command reference
+description: Commands and options for using CoCo.
+---
+
+Run `coco --help` or `coco COMMAND --help` for the options in your installed
+version.
+
+## Installed commands
+
+| Command    | Purpose                                                 |
+| ---------- | ------------------------------------------------------- |
+| `coco`     | Create, inspect, and control workspaces                 |
+| `cocod`    | Keep threads and active Codex work reachable            |
+| `coco-mcp` | Expose repository-scoped workspace tools to an MCP host |
+
+Start `cocod` before managing workspaces or using MCP. `coco doctor` and
+`coco shell init` can run before the coordinator is started.
+
+## Command shape
+
+```text
+coco [OPTIONS] [REPOSITORY_PATH] <COMMAND>
+```
+
+Workspace commands use the repository containing the current directory by
+default. Put a repository path before the command to select another
+repository:
+
+```bash
+coco ../api list
+coco ../api status fix/login
+```
+
+Use `--all-repos` or `-a` with `list`, targetless `status`, or targetless
+`signal list` to include every registered repository:
+
+```bash
+coco list --all-repos
+coco status --all-repos
+```
+
+Use `--global` or `-g` with a command that targets one workspace. Supply a
+globally unique name; commands that offer a workspace selector can also omit
+it to choose from every repository:
+
+```bash
+coco status fix/login --global
+coco jump -g
+```
+
+`create` and `move` always need one repository. `doctor`, `repo`, `model`, `decide`, `shell`, and `mcp` do
+not accept a leading path or either scope flag. A full workspace ID resolves
+globally without `-g`.
+
+Use `--home NAME` to run supported commands on a
+[configured workspace home](../../guides/homes/) or `--home local` to use this
+machine. A leading repository path is local unless you specify a remote
+home, in which case use an absolute path on that home. With no home or
+path, `jump`, `send`, `worker assign`, and the workspace cleanup commands can
+pick a workspace across configured homes. `status` can inspect or follow them,
+and `create` can pick a registered repository and its home. `repo list` shows
+the same repositories as that
+picker. There is no default remote home. Commands without cross-home lookup
+run locally unless you scope them with `--home NAME`.
+
+## Diagnostics
+
+```text
+coco doctor [--json]
+coco doctor --worker NAME [--json]
+coco [--home NAME] doctor --workspace NAME_OR_ID [--json]
+```
+
+Run plain `coco doctor` for an installation-wide check from any directory.
+It checks your installation and saved workspace bindings without changing them.
+
+The normal output groups healthy repositories, worktrees, and conversations,
+and gives problems their own lines with a suggested action. `--json` includes
+every individual check and executable paths. Review paths and workspace names
+before sharing it.
+
+Exit code `1` means at least one check failed; `0` means there were no errors.
+Warnings and expected skips, such as a closed checkout or a conversation that
+has not started, do not cause failure. The report includes whether its coverage
+is complete. It inspects up to 32 registered repositories and 64 workspaces;
+collection limits and exhausted time budgets are reported explicitly.
+
+Use `--worker` to check a worker's connection and prerequisites. Use
+`--workspace` to check one workspace's home, checkout, and assigned worker.
+Without `--home`, CoCo searches configured homes, or checks the local
+installation if no homes are configured. For `--json` or `--no-input`, use
+an exact workspace ID and, if needed, `--home NAME` to resolve ambiguity.
+CoCo skips file checks for an expected closed checkout.
+
+The workspace checks confirm the expected Git paths and checked-out branch
+or detached state without starting or stopping anything. This does not prove
+that the two machines share writable files. If CoCo cannot check a checkout,
+the report is incomplete (`complete: false` in JSON). A confirmed mismatch
+is an error even if the report is complete. If a check times out, verify
+that the home and worker can reach their checkout paths before retrying.
+
+## Natural-language control
+
+```text
+coco [REPOSITORY_PATH] ai [PROMPT] [-m MODEL]
+  [--approval ask|auto | --read-only]
+```
+
+Open a Codex conversation to inspect and manage workspaces. The current
+repository is the default; other registered repositories are discovered
+automatically without `-a` or `-g`. Mutating tool calls require native approval
+unless you explicitly select `--approval auto`. `--read-only` omits changing
+tools and cannot be combined with an explicit approval option.
+
+Requires a terminal, matching CoCo programs, and a
+[tested Codex release](../../installation/). Uses the same
+Codex home as `cocod`. Up to 32 registered repositories plus the current
+repository can be attached; unavailable repository entries are skipped.
+The repository inventory is fixed when the conversation starts.
+`--no-input` is not supported for this interactive command.
+
+See [Manage workspaces in natural language](../../guides/ai/) for examples,
+confirmation behavior, and the available actions.
+
+## Repository commands
+
+```text
+coco [--home NAME] repo add [PATH]
+coco [--home NAME] repo import [PATH] [-i|--interactive] [--carry-changes [--carry-untracked] | --dirty]
+coco [--home NAME] repo clone URL
+coco [--home NAME] repo <remove|rm> [PATH]
+coco [--home NAME] repo <list|ls> [--json]
+```
+
+`repo add` registers the Git repository containing `PATH`; it defaults to `.`
+for a local command and is safe to repeat. Creating a workspace also
+registers its repository automatically.
+
+`repo remove` removes a repository from CoCo's lists and selectors without
+deleting Git data. It defaults to `.` and works only after every CoCo workspace
+for that repository has been deleted. Adding it again restores the same
+repository entry.
+
+For `add` or `remove` on another home, pass that home explicitly and supply
+the absolute checkout path on that home. Without `--home`, both commands
+act locally.
+
+For `repo import`, `PATH` is the source checkout on this client. In a
+terminal, omit it to choose from the repo's local worktrees or enter a path.
+The guided import asks what changes to copy if the checkout is dirty and
+shows a review before upload. Add `-i` / `--interactive` to guide a supplied
+path and carry flags. Without interactive input, `PATH` defaults to `.`; do
+not use `-i` in that case.
+
+Without `--home`, the picker lists only remote homes with a
+[separate import SSH alias](../../guides/homes/#enable-imports-on-a-linux-home).
+Use `--home NAME` to skip choosing a home; it is required without interactive
+input. CoCo creates a fresh checkout under the home's import directory. It
+uses the repo's primary checkout name even when you select a linked worktree.
+An existing path or a binding to another repository is never replaced.
+
+- `--carry-changes` preserves staged and unstaged tracked changes separately.
+- `--carry-untracked` adds untracked files that Git does not ignore on the
+  client and requires `--carry-changes` or `--dirty`.
+- `-d` / `--dirty` is shorthand for both. Review your files before sharing:
+  committed or non-ignored files can contain sensitive data.
+
+The source stays untouched. Ignored untracked files, other worktrees, Codex
+conversations, and local Git configuration, hooks and remotes stay behind.
+Use a full Git checkout with a commit at HEAD. Import does not support
+submodules at HEAD, and carrying local changes requires regular files and a
+fully merged index. Replacing a tracked file with a directory (or a directory
+with a file) preserves the tracked deletions; use `--dirty` to bring the new
+untracked files too. If Git's checkout or index is overridden through
+environment variables, unset the overrides before carrying changes.
+The Git pack limit is 64 MiB; checkout contents at HEAD
+are limited to 256 MiB. Carrying changes has an additional limit of 32 MiB
+for the working files included in the copy.
+
+If a connection ends before success is confirmed, check
+`coco --home NAME repo list` and the reported destination before retrying.
+If a verified checkout exists without a registration and there is no
+destination conflict, use `repo add` with its absolute path on that home.
+
+`repo clone` fetches an [approved Git URL](../../guides/homes/#clone-a-repository-on-a-home)
+from the home and registers the server's default checkout. Use `--home NAME`
+to skip the home picker and review; without a terminal, it is required.
+Use an explicit `https://` or `ssh://` URL without passwords, query strings,
+or fragments. Use the final URL directly; redirects are not followed.
+CoCo uses the last part of the URL, without `.git`, as the
+checkout name under the same directory used by import. It never replaces an
+existing path or registration. Submodules stay uninitialized. Git has two
+minutes to fetch, with a 256 MiB limit per file; the checked-out files at HEAD
+also have a 256 MiB total limit. If success is unclear, check the repo list
+and destination before retrying, as with import.
+
+With remote homes configured, `repo list` shows the same repositories as
+the Create picker and labels each with its home. Use `--home NAME` or
+`--home local` to see just one. If a home can't be checked, the command
+shows the reachable results and exits with code `1`.
+
+`list` is the documented spelling throughout CoCo; `ls` is its equivalent
+short alias.
+
+## Home commands
+
+```text
+coco home add [NAME] [--ssh ALIAS] [--coco PATH] [--move-ssh ALIAS] [--move-source-ssh ALIAS] [--repo-import-ssh ALIAS]
+coco home list [--json]
+coco home remove NAME
+coco home move-setup [--to HOME | --from HOME] [--from-repo PATH] [--to-repo PATH] [--ssh ALIAS] [--public-key FILE | --apply]
+```
+
+Check and save a home on the current client. Supply both a name and SSH
+alias in scripts. Use `--coco` for an absolute path on the home when needed.
+Repeating the same entry is safe; an existing name cannot be redirected
+with `home add`. See [setting up a home](../../guides/homes/#set-up-a-home).
+
+`home list` (`ls`) shows the remote homes this client knows, their SSH
+aliases, and whether they were saved or configured manually. It works
+offline and marks conflicting definitions of the same name.
+
+`home remove` (`rm`) forgets an entry saved with `home add` on this client.
+It works offline and keeps any manual configuration and remote workspace
+data intact.
+
+`home move-setup` prints a repository-scoped SSH grant for a
+[workspace move](../../guides/move/#set-up-the-two-hosts).
+Run it on the source with `--to HOME`, or on another client with
+`--from HOME` to configure access to the source. Omit a checkout path to
+choose from registered repositories. `--apply` verifies the installed
+grant and updates a saved link; it does not edit SSH or manually managed
+CoCo configuration.
+
+## Interactive input
+
+When standard input and the terminal display are connected to a terminal, you
+may omit some values:
+
+- `create` runs a guided setup when its name is omitted or `-i` is present,
+  and lets you choose a registered repository when the current directory is
+  not inside a Git repository;
+- `send`, `jump`, `path`, `cd`, `diff`, `close`, and `limits` let you choose a missing
+  workspace;
+- `reopen` offers closed workspaces; `delete` offers open and closed workspaces;
+- `send` asks for a missing message after the workspace is known; and
+- `decide` uses the same selector for the choices supplied by Codex.
+
+Use `↑`/`↓` or `j`/`k` to move and Enter to confirm. Keys `1` through `9`
+select the corresponding option immediately. Press Escape, `q`, or Ctrl+C to
+cancel.
+
+Workspace selectors put recently used conversations first and show a dim
+relative time when available. Use `--sort name` on `create`, `send`, `jump`,
+`path`, `cd`, `diff`, `limits`, `close`, `reopen`, or `delete` for name order.
+`--sort recent` selects the default order.
+
+CoCo never opens a selector when its input or prompt stream is not attached to
+a terminal, or when `--no-input` is present. In those cases, pass every required
+value explicitly. Collection commands, including targetless `status`, remain
+non-interactive.
+
+## Move a workspace
+
+```text
+coco [REPOSITORY_PATH] move [WORKSPACE] <--to HOME|--to-ssh SSH_ALIAS> [--to-repo PATH] [--anchor COMMIT] [--dry-run|--transfer-id ID]
+coco [REPOSITORY_PATH] move WORKSPACE <--to HOME|--to-ssh SSH_ALIAS> --transfer-id ID --cancel
+coco --home SOURCE [REPOSITORY_PATH] move [WORKSPACE] --to HOME [--to-repo PATH] [--anchor COMMIT] [--dry-run|--transfer-id ID]
+coco --home SOURCE [REPOSITORY_PATH] move WORKSPACE --to HOME --transfer-id ID --cancel
+```
+
+Omit `WORKSPACE` to open the picker. With no `--home` or path, a new move
+with `--to` searches the configured homes like `jump`. In scripts, pass a
+workspace and narrow the source if the name is ambiguous or a home is offline.
+Remote sources still require a separate key granted for the selected
+repository. `--home local`, a leading path without `--home`, and `--to-ssh`
+use this machine as the source. With no remote homes configured, the older
+local `--to SSH_ALIAS` form also works.
+
+With [repository routes](../../guides/move/#choose-a-target-repository),
+`--to-repo PATH` selects one registered target checkout on `--to HOME`.
+Register the project on that home before moving; Move creates a worktree
+in the selected repository.
+Without it, one target is selected directly; for multiple targets, use the
+picker or specify the path in a script. The route requires its matching SSH
+grant. `--to-repo` is for a new move or dry run, not a retry.
+
+A fresh workspace can move before its first `send` or `jump`. Its first
+conversation then starts at the destination. Already-used workspaces need
+an idle conversation and a verifiable executor.
+
+`--dry-run` checks a new move without reserving or stopping the workspace.
+It detects ignored source files, checks working-file sizes and reports the
+recorded conversation size if present. It does not load the conversation.
+It needs access to both homes and can't be combined with a transfer ID.
+For `--transfer-id`, supply the original workspace, source (`--home SOURCE`
+if remote), and destination. This resumes or cancels the recorded move using
+its saved repository selection; omit `--to-repo`. See
+[Move a workspace to another home](../../guides/move/) for setup and recovery.
+
+## Change where a workspace runs
+
+```text
+coco [--home NAME] worker setup [WORKER] [--ssh ALIAS]
+coco worker assign WORKSPACE <WORKER|--here|--on-home> [--dry-run|--yes]
+coco --home NAME worker remove WORKER
+```
+
+`worker setup` prepares a worker on the current Linux machine. Use `--home`
+to register on a specific remote home. Guided setup offers the configured
+homes and **Print TOML only** if no home was specified. In scripts, pass
+the worker name and SSH alias. With both supplied and no `--home`, setup
+prints a configuration block.
+With `worker assign`, choose a configured worker by name, use `--here` for
+this machine, or use `--on-home` for the machine where the worktree and
+conversation live. A workspace created with `-c` keeps its saved conversation
+when you switch workers.
+Use `--dry-run` to review the change and `--yes` to confirm it in a script.
+See [worker setup](../../guides/homes/#set-up-a-worker) for configuration
+and [switching execution](../../guides/homes/#change-where-a-workspace-runs)
+for when a switch is safe.
+
+`worker remove` (`rm`) removes an unused registration on one home. Use
+`--home local` for the local home. If the reply is lost, check `worker list`
+on that same home. See [removing a worker](../../guides/homes/#remove-a-registered-worker).
+
+## Workspace directories
+
+```text
+coco [REPOSITORY_PATH] path [WORKSPACE] [-g] [--sort recent|name]
+coco [REPOSITORY_PATH] cd [WORKSPACE] [-g] [--sort recent|name]
+coco shell init <bash|zsh|fish>
+```
+
+`path` prints one absolute worktree path followed by a newline. An omitted
+workspace opens a selector with recently active conversations first and a dim
+relative time when available. Use `--sort name` for name order. Workspaces
+without a known time remain selectable after those with known activity; if
+times are unavailable, the selector uses name order. `-g` searches or selects
+across repositories; `-a` is not accepted. Full workspace IDs work from any
+directory. A closed or missing worktree produces an error
+instead of a path.
+
+`cd` changes your current shell directory after you enable the
+[shell integration](../../guides/workspaces/#open-the-workspace-folder).
+Without it, CoCo shows setup instructions. Other CoCo commands keep their
+usual behavior. Failed or cancelled navigation leaves your directory unchanged.
+
+Neither command opens Codex or starts work. Paths must be valid UTF-8 without
+control characters. `shell init` prints initialization code for the selected
+shell, accepts no repository scope, and does not modify your configuration.
+
+## Model commands
+
+```text
+coco model <list|ls> [--json]
+```
+
+Lists the models reported by the running Codex installation. This command is
+not repository-scoped.
+
+## Create a workspace
+
+```text
+coco [REPOSITORY_PATH] create [NAME]
+  [-i, --interactive]
+  [--worker NAME | --here]
+  [--sort recent|name]
+  [--temporary [--keep-thread]]
+  [--base <GIT_REF> | --base-workspace <WORKSPACE>]
+  [-c, --context <CONTEXT>]
+  [-C, --compact-context]
+  [--branch <BRANCH> | --checkout <BRANCH> | --detached/-D]
+  [--carry-changes [--carry-untracked] | --dirty/-d]
+  [--profile <NAME>]
+  [-m, --model <MODEL>]
+  [-s, --send <MESSAGE>]
+  [-j, --jump]
+```
+
+Omit `NAME` in a terminal to start the creation walkthrough. A named command
+uses the defaults immediately unless `--interactive`/`-i` is present. Existing
+flags prefill and skip those decisions, and Enter accepts the highlighted
+default at each remaining step. Press Tab in a selection step to accept its
+marked default and the remaining defaults, then review the result. Earlier
+choices and flags stay in place. A required source or text value still needs
+an answer; the final review always waits for you.
+
+Esc or Shift+Tab goes back to the parent choice or previous question, keeping
+accepted answers and prefilled text. Esc at the first question cancels, while
+Ctrl+C cancels throughout. Going back stops automatic defaults. Choose
+**Edit settings** at the review to change an answer, including a preset flag,
+then check the updated summary before choosing **Create**. Text fields support
+Left/Right, Home/End, Backspace and Delete. Pasted line breaks and tabs become
+spaces; Enter still accepts the text explicitly.
+
+The walkthrough offers the current workspace
+when its conversation is reusable, another workspace with saved context, or an
+exact Codex thread ID. The context picker includes eligible workspaces from
+every registered repository, ordered by recent use across the whole list.
+Entries show their repository, including when names match. The code-source
+picker stays within the selected repository. `--sort name` applies to both
+workspace pickers.
+It does not create anything until you accept the final
+summary. `--interactive` cannot be combined with `--no-input`.
+
+**Current checkout** displays its branch and short commit ID. **Branch**
+lists local and cached remote-tracking branches as code starting points;
+**Other revision** accepts a tag, commit, or expression. The final review
+shows the selected commit. If creation reports a changed base, rerun it
+to review the current commit. **Existing branch** selects only a
+free local branch to use directly.
+
+For **Current checkout**, the local-change question is skipped when it is
+clean. Otherwise it shows file counts and the applicable copy option. Counts
+are checked again before the final review. Explicit carry flags retain their
+requested policy, even when no files currently need copying.
+
+`--temporary` requests a single safe cleanup attempt after the first regular
+exit of the last CoCo-launched Codex UI. It works without `--jump`; the
+workspace waits for a later session. Send, observation, lost connections and
+coordinator restarts do not initiate cleanup.
+Choosing an existing context with `--context` during creation also supports
+temporary cleanup; the source conversation is kept.
+
+Cleanup uses the same protections as `delete` and removes the worktree, owned
+branch, conversation and workspace record. `--keep-thread` retains the
+conversation and requires `--temporary`. Existing branches remain intact.
+If a safety check blocks cleanup, the workspace stays and automatic cleanup
+is disabled, including after a restart. Use `delete` explicitly when ready.
+If removal starts but cannot finish, inspect the reported incomplete cleanup
+before retrying `delete`.
+Starting, forking, or opening another conversation in the UI disables automatic
+cleanup permanently. CoCo keeps the workspace and tells you when the UI exits.
+
+The walkthrough defaults to keeping the workspace. Choosing automatic cleanup
+offers conversation retention and highlights opening Codex as the next action;
+you can still choose to return to the shell. Creation output marks pending
+cleanup. JSON workspace details include `temporary: {"keepThread": false}`
+while automatic cleanup is enabled; persistent workspaces omit that field.
+
+`--base` defaults to `HEAD`. Names are 1–63 bytes and contain lowercase ASCII
+letters, numbers, and hyphens, with optional single slashes between
+components, such as `fix/login`. Each component begins and ends with a letter
+or number. A dirty source checkout is allowed: CoCo warns and leaves its local
+tracked and ordinary untracked changes behind unless you explicitly carry
+them.
+
+The repository is registered automatically when this command first creates a
+workspace in it. `repo add` remains available when you want to register it
+before creation.
+
+Use `--here` to run on this machine while keeping the worktree and
+conversation on the selected home. Use `--worker NAME` to choose a named
+worker instead. Both are experimental for remote execution. A remote worker
+requires a persistent workspace. Use `-c` if you want to copy a conversation
+from the selected home. With neither placement flag, commands run on the
+workspace's home. See [where commands run](../../guides/homes/#where-commands-run)
+for the worker setup requirements.
+
+`--base-workspace` selects another workspace's committed `HEAD` in the selected
+repository as code. `--context`/`-c` independently forks conversation history
+from a workspace name in that repository, a full workspace ID from any
+registered repository, or an exact native Codex thread ID. Workspace matches
+take precedence; `workspace:` and `thread:` prefixes explicitly choose a kind.
+Use `-c .` inside a CoCo worktree to select that current workspace, including
+from one of its subdirectories. Without this option, the context is fresh.
+Copied context is saved during creation through the source's latest finished
+turn, even while it continues working. A source without a finished turn cannot
+be copied. Later source activity does not change or block the new conversation.
+`--compact-context`/`-C` requires a context source and affects only the new
+fork, shortening it before its first `send` or `jump`. This option requires
+execution on the workspace's home.
+`-Cc <reference>` is the compact form of both options together.
+
+The default creates a branch named exactly `NAME`. `--branch` chooses another new branch,
+`--checkout` selects an existing local branch, and `--detached` creates no
+branch. `--checkout` cannot be combined with a base option, and Git rejects a
+branch already checked out elsewhere. A new branch must have a free name;
+Git also rejects parent/child conflicts such as `feat` and `feat/login`.
+Existing workspaces retain their saved branch names.
+
+`--carry-changes` copies tracked staged and unstaged changes.
+`--carry-untracked` additionally copies non-ignored `??` files and requires
+`--carry-changes`. `--dirty` is shorthand for both carry options; it remains
+independent of `--detached`. Carrying requires the selected base to match the
+source checkout's `HEAD`. Ignored files require `.worktreeinclude`.
+
+`--send` starts the first instruction after creating the workspace.
+`--jump` opens the Codex terminal UI afterward. With `--jump` alone, a fresh
+conversation is saved after your first action in the UI. Their short forms
+are independent and may be combined.
+
+## Workspace commands
+
+In the forms below, `<WORKSPACE>` may be a repository-local name or full ID.
+
+| Command                                                             | Purpose                                         |
+| ------------------------------------------------------------------- | ----------------------------------------------- |
+| `coco list [--json]` (`ls`)                                         | List workspaces in the selected scope           |
+| `coco list --closed [--json]`                                       | List closed workspaces instead                  |
+| `coco status [-a] [-t \| --sort KEYS] [-r] [-u] [-q] [-c] [--runtime] [--json]` | Show an ordered workspace overview    |
+| `coco status [-a] [-t \| --sort KEYS] [-r] [-u] [-q] [-c] [--runtime] -f`       | Follow that collection view           |
+| `coco status WORKSPACE [-g] [-r] [-u] [-q] [-c] [--json] [--follow]`        | Show or follow one workspace           |
+| `coco limits show [WORKSPACE] [-g] [--json] [--sort recent\|name]`                        | Show desired and currently applied limits       |
+| `coco limits set [WORKSPACE] [-g] [OPTIONS] [--sort recent\|name]`                        | Change selected workspace limits                |
+| `coco limits reset [WORKSPACE] [-g] [--json] [--sort recent\|name]`                       | Remove all configured workspace limits          |
+| `coco send [WORKSPACE] [MESSAGE] [-g] [--operation-id ID] [--wait] [--sort recent\|name]` | Choose a workspace and start its next turn      |
+| `coco jump [WORKSPACE] [-g] [--sort recent\|name]`                  | Choose and open the workspace in the Codex TUI  |
+| `coco diff [WORKSPACE] [-g] [--sort recent\|name]`                                        | Choose or print its bounded change summary      |
+| `coco close [WORKSPACE] [-g] [-t] [-n] [-y] [--sort recent\|name]`                        | Remove a safe worktree and retain its workspace |
+| `coco reopen [WORKSPACE] [-g] [--sort recent\|name]`                                      | Restore a closed workspace                      |
+| `coco delete [WORKSPACE] [-g] [-n] [-y] [--sort recent\|name]`                            | Delete the workspace and its owned resources    |
+
+Omitted values use interactive input only as described above. A targetless
+`status` is an overview rather than a selector. `status --follow` cannot be
+combined with `--json`. Quote messages containing spaces. `send` returns after
+Codex accepts the turn; `send --wait` instead prints that exact turn's final
+response. `status --follow` watches until Ctrl+C and never prints conversation
+messages. In a [combined home view](../../guides/homes/#check-all-homes-at-once),
+unavailable homes are retried while the rest of the view stays live.
+`list` and `status` inspect without creating or loading conversation context;
+`send` and `jump` activate it when needed.
+
+Workspace selectors default to recently used conversations first, including
+across repositories with `-g` and across all sources in the create context
+picker. Use `--sort name` for name order. Dim relative times show last use as
+reported by Codex, not time spent in the current state.
+Missing times are omitted and sort after known times; ties use workspace name
+and repository. Times and order stay fixed while choosing, and the time hides
+on narrow terminals. A branch is shown only when it differs from the workspace
+name; detached worktrees remain marked `detached`.
+
+`status` also shows the model currently configured for each Codex conversation,
+together with its reasoning effort when available, such as
+`gpt-6.1-sol · max`. Collection status uses the `MODEL` column; targeted status
+uses a `Model` detail line. In a collection, a prepared workspace shows `—`
+until Codex has a conversation to report; targeted output omits the unavailable
+detail. Under `--follow`, the value updates after a model change in Codex.
+Plain `list` remains compact and omits it.
+
+When a workspace is assigned to a worker, `status WORKSPACE` shows its name.
+For built-in execution the detail says `Execution on home`. The overview
+adds a `WORKER` column only when a row has an assigned worker. In that column,
+`—` means execution is on the home and `?` means the assignment is unknown.
+This is the saved assignment, independent of whether the worker is online
+or currently running commands.
+
+Named status shows **Runtime** separately from the conversation state. Add
+`--runtime` to show the same field in the overview, including with `-f`.
+For example, an `Idle` conversation can have a `Disconnected` executor. The
+worker may still be running; a lost link is not a confirmed stop. While
+reconnecting, CoCo keeps showing the lost link until the new connection is
+confirmed. If CoCo cannot confirm the executor's state, it reports
+`Unconfirmed` or `Unknown`.
+The compact overview points out known runtime issues without adding the
+column. If a selected home runs an older CoCo build without `--runtime`,
+status still shows the requested workspaces without the extra column.
+
+Add `--clients` (`-c`) to show open Codex UIs alongside the agent state. tmux
+locations use `session:window.pane`, such as `tmux dev:2.1`; other terminals
+show `TUI`. Several UIs may be open at once, and `—` means none was reported.
+This tracks UIs opened through CoCo's `jump` or `create -j`; it works without
+tmux or a plugin. Combine it with `-a`, `-t`, `-f`, or the usage flags.
+For example, `-fartc` follows all repositories with resources, tree, and clients.
+Location labels are captured when you jump. Reopen after renaming or moving
+a pane to update its label.
+After a terminal crashes, its entry may take up to 30 seconds to disappear.
+
+During an active turn, `status` may append one short Codex activity detail to
+`Working`. It follows context compaction and the latest usable reasoning
+summary, updates under `--follow`, and disappears when the turn stops. Plain
+`list` stays compact and does not request this detail.
+
+Add `--resources` (`-r`) to scoped or collection status for current memory,
+CPU use, and process count on Linux. cgroup-v2 hosts report memory charged to
+the complete workspace execution group; the compatibility fallback reports
+aggregate RSS. `--json` identifies the measurement source and includes task
+count, cumulative CPU use, and controller events when available without
+requiring `-r`. `--follow` also has the short form `-f`, so `-fr` follows state
+and resource use together.
+
+Add `--usage` (`-u`) for cumulative tokens, current context-window use, and
+available cost information. It composes with the other short flags: `-fu` follows
+state and model usage, while `-fru` also includes local runtime resources.
+
+Add `--quota` (`-q`) for the active Codex account's remaining limits. The
+result is global, so it appears once below either a targeted or collection
+view for one home. A combined overview reports quota separately per home.
+`-fq` follows workspace state and quota together; combine it with `-u`
+when you also need per-workspace token usage.
+
+Collection output is naturally sorted by repository path and workspace name, so
+names such as `frontend/w2` stay together and appear before `frontend/w10`.
+Add `--tree` (`-t`) to show slash-separated names as a hierarchy. With `-a`,
+each repository gets a section headed by its path. Only shared name prefixes
+are unfolded; unique paths stay on one line. `-t` also combines with `-f`,
+`-r`, `-u`, and `-q`. Tree output is a human-readable view and cannot be combined
+with `--json` or a single workspace.
+
+Add `--global`/`-g` to `status`, `limits`, `send`, `jump`, `diff`, `close`,
+`reopen`, or `delete` to resolve one workspace name from all repositories. For
+commands with a selector, it also populates an
+omitted-target selector from all repositories. Add `--all-repos`/`-a` to
+`list` or targetless `status`; it is a read-only collection scope and never
+broadcasts an action.
+
+Every `send` has an operation ID. If CoCo reports that ID after an interrupted
+wait or an unconfirmed request, retry the same workspace and exact message with
+`--operation-id <ID>`; add `--wait` to keep waiting for its result. Do not reuse
+the ID for a different message. When homes are configured, supplying
+`--operation-id` requires `--home NAME` (or `--home local`). Use the original
+home and the exact workspace ID from the recovery instructions. A
+disconnected send is never rerouted to another home.
+
+### Branch markers
+
+Creation choices, workspace selectors and the branch shown by `list` and
+`status` use the same markers:
+
+| Marker | Meaning |
+| --- | --- |
+| `=` | Equal to the configured upstream |
+| `↑2` | Two commits ahead |
+| `↓3` | Three commits behind |
+| `↑2 ↓3` | Both branches have commits the other lacks |
+| `no upstream` | No upstream is configured |
+| `upstream missing` | The configured upstream ref is missing locally |
+| `?` | The comparison is currently unavailable |
+
+The upstream is the branch Git is configured to compare with. Its name is shown
+in the creation review and workspace details, and in compact views when it differs
+from `origin/<branch>`. Detached worktrees keep their `detached` label. Colors
+are optional; the markers mean the same thing with `NO_COLOR` or redirected output.
+
+The comparison uses locally known refs and never fetches automatically. Run
+`git fetch` to refresh remote-tracking refs; follow views refresh their comparison
+within a few seconds. `=` does not confirm the live server is unchanged, and
+`no upstream` does not mean a branch has never been pushed. If Git is slow to
+respond, history is incomplete or a workspace's checkout has changed, you may
+see `?` while the rest of the view remains usable. Closed workspaces have no
+live worktree comparison.
+
+### Order and filter the overview
+
+Give `--sort` comma-separated keys, in priority order. The first key wins
+across repositories; add `repo` first when you want repository grouping:
+
+```bash
+coco status -a --sort state,name
+coco status -a --sort recent
+coco status -af --sort state,recent
+coco status -a --sort repo,state,name
+coco status -ar --sort state,-memory,name
+```
+
+Prefix a key with `-` to reverse it. The equals sign is optional:
+`--sort -recent` and `--sort=-recent` are equivalent. Repeating `--sort` adds
+keys in the same order.
+Unspecified ties use repository path, natural workspace name and finally ID.
+Missing values stay last in either direction.
+
+`recent` puts the latest reported Codex activity first. Use `-recent` for
+oldest activity first; workspaces without a reported time remain last. With
+`--follow`, the order updates as conversations become active. The default
+overview remains sorted by repository and workspace name.
+
+| Keys | Required option |
+| --- | --- |
+| `state`, `name`, `repo`, `model`, `branch`, `recent` | None |
+| `memory`, `cpu`, `procs` | `--resources` (`-r`) |
+| `tokens`, `context` | `--usage` (`-u`) |
+
+`workspace` and `repository` are aliases for `name` and `repo`. Numeric keys
+use actual values; `context` sorts the percentage used. Model sorting uses the
+reported model and effort. State sorting puts requests for approval/input
+first, then errors, working/transitional states, idle/completed work, prepared
+work and unloaded conversations. Each state stays together. Explicit sorting
+uses the flat view and cannot be combined with `--tree`.
+
+Hide unloaded conversations while keeping the rest of the overview:
+
+```bash
+coco status -af --sort state,name --exclude-state unloaded
+```
+
+Use `--state working,needs-input,needs-approval` to select only those states.
+Both filter options accept comma-separated or repeated values. Included states
+are combined; exclusions remove any matching rows. Prepared and unloaded are
+distinct. Filters change only the view, work with tree/JSON/follow, and do not
+stop or close agents. Follow keeps running even when no rows currently match.
+
+State names are `needs-approval`, `needs-input`, `codex-error`, `unavailable`,
+`failed`, `working`, `preparing`, `starting`, `closing`, `reopening`, `deleting`,
+`idle`, `completed`, `prepared` and `unloaded`. The old `ready` filter is
+an alias for `idle`. Raw JSON phase names are also
+accepted. These options apply to collection overviews, not a named workspace.
+Closed workspaces remain separate; use `coco list --closed` to list them.
+
+## Token usage and cost
+
+```text
+coco [REPOSITORY_PATH] status [WORKSPACE] [-g] --usage [--json] [--follow]
+coco status --all-repos --usage [--json] [--follow]
+```
+
+Without a workspace, `status --usage` shows open workspaces in the current
+repository. Add `-a` for every registered repository, or target one workspace
+and add `-g` to resolve its name globally.
+
+The token total is the cumulative count reported by Codex for that workspace's
+conversation. Context shows the latest reported count against the model's
+context window. A saved value is marked `last seen` after a CoCo restart until
+Codex reports a newer value. A dash means CoCo has not observed that value; it
+does not mean zero.
+
+Cost appears only when Codex supplies it for the conversation. CoCo prefers
+reported USD, then estimated USD, then estimated credits. The detailed view
+labels the amount `reported` or `estimate`. A dash means unavailable, not zero;
+missing cost never prevents token reporting. See [Resource accounting](../resources/#cost)
+for interpretation; these values are not an invoice.
+
+`status --usage` only inspects saved and currently available Codex data; it
+does not start a prepared workspace or load an unloaded conversation. Add
+`--follow`/`-f` to keep the view open until Ctrl+C. Terminal output updates in
+place; redirected output appends only changes. Follow mode cannot be combined
+with `--json`.
+
+## Account quota
+
+```text
+coco [REPOSITORY_PATH] status [WORKSPACE] [-g] --quota [--json] [--follow]
+coco status --all-repos --quota [--json] [--follow]
+```
+
+`status --quota` shows remaining account-wide windows such as `5h` and
+`weekly`. Repository scope still controls the workspaces in the view; it does
+not filter or repeat the quota. The short form is `-q`, and it combines with
+the other status flags, including `-fq`, `-fqu`, and `-aftruq`.
+
+If the current Codex login or version cannot provide limits, CoCo prints an
+unavailable quota while preserving the rest of the status view. Reading quota
+does not start or load a workspace.
+
+## Resource limits
+
+```text
+coco [--home NAME] [REPOSITORY_PATH] limits show [WORKSPACE] [-g] [--json]
+coco [--home NAME] [REPOSITORY_PATH] limits set [WORKSPACE] [-g]
+  [--memory-high SIZE]
+  [--memory-max SIZE]
+  [--cpu-max CORES]
+  [--cpu-weight WEIGHT]
+  [--tasks-max COUNT]
+  [--clear FIELD]...
+  [--json]
+coco [--home NAME] [REPOSITORY_PATH] limits reset [WORKSPACE] [-g] [--json]
+```
+
+No limit is enabled by default. On Linux with a compatible cgroup-v2 user
+session, CoCo can apply these limits to the workspace executor and the processes
+in its execution group:
+
+| Option          | Effect                                                         |
+| --------------- | -------------------------------------------------------------- |
+| `--memory-high` | Begins reclaiming and slowing allocation above this size       |
+| `--memory-max`  | Sets a last-resort hard memory ceiling                         |
+| `--cpu-max`     | Caps total CPU use in logical-core units, such as `0.5` or `2` |
+| `--cpu-weight`  | Sets relative CPU share under contention from 1 through 10,000 |
+| `--tasks-max`   | Caps the combined number of processes and threads              |
+
+Memory sizes accept bytes or suffixes such as `MB`, `GiB`, and `TiB`.
+`--clear memory-max`, for example, removes only that field; repeat `--clear`
+to remove several fields. `limits reset` removes the complete policy.
+
+On the home, most changes apply immediately. CoCo rejects a new hard memory
+ceiling below current use. Removing an active CPU cap takes effect on the next
+start. On an assigned worker, change or reset limits before the executor
+starts or after `runtime stop` confirms it has stopped. CoCo blocks startup
+when the worker cannot enforce a configured limit.
+
+`limits show --json` reports desired settings, backend capabilities, and
+the applied settings when CoCo can verify them. Use `--home NAME` to manage
+limits on a named home.
+
+## Close, reopen, and delete
+
+```text
+coco [REPOSITORY_PATH] close [WORKSPACE]
+  [-g, --global]
+  [-t, --archive-thread]
+  [--discard-changes]
+  [-n, --dry-run]
+  [-y, --yes]
+
+coco [REPOSITORY_PATH] reopen [WORKSPACE]
+  [-g, --global]
+
+coco [REPOSITORY_PATH] delete [WORKSPACE]
+  [-g, --global]
+  [--keep-thread]
+  [--keep-branch]
+  [--discard-changes]
+  [--discard-unretained-commits]
+  [-n, --dry-run]
+  [-y, --yes]
+```
+
+`close` stops workspace execution and removes the managed worktree while
+retaining the workspace, branch, and thread. `-t` also archives the thread
+until `reopen`. Commit, stash, or move files you need first: removing the
+worktree also removes its uncommitted state. In a terminal, `close` asks before
+discarding tracked, untracked, or ignored files. A clean close proceeds without
+confirmation. For non-interactive close with local files, explicitly pass
+`--discard-changes --yes`; `--yes` alone never permits that loss.
+
+`reopen` restores the retained checkout and conversation. Continue with `send`
+or `jump`.
+
+`delete` accepts open or closed workspaces. By default it removes the worktree,
+workspace, Codex conversation, and branch created by CoCo. `--keep-thread` and
+`--keep-branch` retain the selected resources and print their IDs or names.
+Branches adopted with `--checkout` are always retained.
+
+Interactive deletion prints the plan and asks once to confirm it, explicitly
+including any files or unretained commits it would discard. Commits need
+discard permission when deletion removes their last branch, tag, or
+remote-tracking reference. In scripts, use `--discard-changes` and/or
+`--discard-unretained-commits` for the loss you intend. `--yes` skips confirmation
+but grants neither discard permission. The earlier delete
+options `-t`/`--delete-thread` and `-b`/`--delete-branch` have been removed;
+review existing scripts before using the new defaults.
+
+Interactive confirmation uses `[y/N]`: type `y` and press Enter to proceed.
+Pressing Enter without an answer chooses No.
+
+Both destructive commands support a checked `--dry-run`. No close or delete
+command accepts `--all-repos`.
+
+Use `--home NAME` to narrow these commands to one home. A leading path with
+that flag must be an absolute path on the home. Without either scope, CoCo
+can select across configured homes, as described in the
+[home cleanup guide](../../guides/homes/#close-reopen-or-delete-work-on-a-home).
+
+Closing also checks agents and background terminals using the worktree.
+Deleting a thread is blocked while other conversations depend on it; use
+`--keep-thread` to retain it. An older prepared workspace may still need its
+source before its context has been copied. Start or delete that dependent
+workspace first. New context copies are saved during `create`.
+Changes to the previewed plan require a new review.
+
+### Stop a lost runtime
+
+```text
+coco [--home NAME] [REPOSITORY_PATH] runtime stop WORKSPACE
+  [-g, --global] [--dry-run | --yes]
+```
+
+Use this to stop a lost worker executor, or to recover the source executor
+of an [interrupted move](../../guides/move/#resume-or-cancel-an-interrupted-move).
+Review the target with `--dry-run`, confirm in a terminal, or use `--yes` in
+a script. This keeps the worktree and conversation. CoCo refuses to stop a
+connected worker executor or interrupt an active turn. An unconfirmed stop
+is not permission to remove the worktree.
+
+## Answer a request
+
+```text
+coco decide <DECISION_ID> [--choice <NUMBER>]
+```
+
+When CoCo can present a pending request to run a command, send terminal input,
+change files, or answer a question, `coco status <workspace>` prints its decision
+ID and command. The collection overview shows the state, not decision IDs. `decide`
+uses the interactive selector and may accept text for an ordinary question.
+For scripts, `--choice` submits one displayed approval option by its one-based
+number; structured questions still require interactive input. Secret answers
+are hidden while you type and are not retained by CoCo.
+
+Decision IDs work from any directory and do not accept a repository path or
+either repository-scope flag. With [workspace homes](../../guides/homes/),
+CoCo looks for the exact ID across configured homes. If it can't check every
+home or finds more than one match, pass `--home NAME`.
+
+## Machine-readable output
+
+```bash
+coco repo list --json
+coco model list --json
+coco list --json
+coco list --closed --json
+coco list --all-repos --json
+coco status --json
+coco status --all-repos --json
+coco status feat/first --json
+coco status --usage --json
+coco status --all-repos --usage --json
+coco status feat/first --usage --json
+coco status --quota --json
+coco status --all-repos --quota --json
+coco limits show feat/first --json
+```
+
+These commands emit one JSON value to standard output. Human-oriented follow
+mode is intentionally excluded. The current top-level schema version is `18`.
+
+With remote homes configured and no `--home` flag, `repo list --json` adds
+a `home` field to each repository. Identify rows by `home` and `id` together.
+`homes` lists the checked names with an `available` flag, and `complete` is
+false if any home couldn't be checked. Scoped and local-only output keeps
+its usual `repositories` array without those additions.
+
+Status JSON always includes a `clients` array. Each entry has a temporary
+`id` and `metadata.kind`, plus optional `metadata.integration` with `kind`,
+an opaque `scope`, a `locator`, and an optional readable `label`. An empty
+array means no open CoCo UI was reported. Keep workspace names or IDs, rather
+than temporary client identifiers, in saved references.
+Status JSON may include `runtimeResources`; its optional measurements are a
+current sample and are not persisted. During an active turn, it may also
+include `activity` with the displayed label, source, thread, turn, item,
+truncation flag, runtime generation, and observation time. Activity is live
+status information and is not retained after the turn or a coordinator
+restart.
+
+Open-workspace list/status JSON can include `gitTracking` with `state`, the
+configured `upstream` ref and `remote`, optional `aheadBy`/`behindBy`, and
+`observedAtMs`. Counts are null when no comparison can be made. The observation
+time describes the local read, not a fetch. These upstream counts are separate
+from targeted status's `git.aheadBy`/`git.behindBy`, which compare with the
+workspace's starting commit.
+
+When Codex reports them, `workspace.threadRuntime` includes the current
+configured `model` and `reasoningEffort`. They are omitted when no native
+conversation value is available.
+It also includes `recencyAtMs` when Codex reports a usable last-use timestamp.
+This is Unix time in milliseconds, independent of the status observation time.
+
+The named status response and each status overview row can include an
+`execution` object: `{"kind":"home"}` for execution on the home, or
+`{"kind":"worker","name":"laptop"}` for an assigned worker. If the assignment
+is unknown or the home does not report it, the field is omitted. This does
+not change the `home` field in the combined view.
+
+When available, `executorStatus` reports a separate observation:
+`inactive`, `running`, `exited`, `shared`, `connected`, `disconnected`,
+`stopped`, `unconfirmed`, or `unknown`. Older homes may omit the field.
+Checking status does not start or reconnect an executor.
+
+With `--usage`, status JSON adds a nested `usage` object containing the complete
+native token breakdown, its observation and freshness fields, and available
+cost values or an explicit unavailable reason.
+
+With `--quota`, single-home status JSON adds one top-level `accountQuota`
+object with all returned limits, windows, reset timestamps, and availability.
+It is never copied into individual workspace rows.
+
+In the [combined home overview](../../guides/homes/#check-all-homes-at-once),
+each row includes its `home` name. The top-level `homes` array lists the
+checked names and their `available` flags, with `accountQuota` on each
+available home when requested. `complete: false` means one or more homes
+could not be checked. CoCo still prints the available results and exits
+with code `1`; an available home may have no matching workspaces.
+
+For `status WORKSPACE --json` across homes, `matches` lists candidate
+locations with `home`, `repositoryPath`, `workspaceName`, and `workspaceId`.
+One readable match also includes the usual named status fields and a
+top-level `home`. Multiple matches or no match omit the workspace details
+and exit `1`. If a home couldn't be checked or the details couldn't be read,
+`complete` is false, `unavailableHomes` lists the affected homes, and CoCo
+exits `1` even if it could report some results. Explicit home or repository
+scopes retain the single-home output.
+
+Human output uses color only when its output stream is a terminal and honors
+the standard `NO_COLOR` environment variable. Redirected output and JSON never
+contain color codes. `diff` patches and responses from `send --wait` are
+printed unchanged so they remain safe to redirect.
+
+## MCP commands
+
+```text
+coco mcp serve --repository <PATH> [OPTIONS]
+coco-mcp --repository <PATH> [OPTIONS]
+```
+
+Both forms expose the same repository-scoped standard input/output server.
+See [Use CoCo through MCP](../../guides/mcp/) before enabling `--allow-send`.
+
+`--allow-create` independently exposes `workspaces.create` and grants local
+checkout creation and executable worker MCP configuration. See
+[Create workspaces from an application](../workspace-setup/) for the exact
+request and recovery contract. `workspaceCreations.get` is read-only.
+`turns.get` is read-only and available by default. Independently,
+`--allow-interrupt` exposes `turns.interrupt`. Its default strict mode remains
+unsupported with current Codex. Callers may explicitly select `bestEffort`,
+accepting that native cancellation can hit a concurrently started newer turn.
+Repeated calls do not automatically send another interrupt. See
+[Track a turn](../turns/) for the contract and limitations.
+`--allow-close`, `--allow-reopen`, and `--allow-delete` independently expose
+the matching workspace actions. `workspaceDeletions.get` is read-only and
+available by default. See [Clean up from an application](../workspace-lifecycle/)
+for previews, retention options, and deletion retries.
+`--confirm-changes` asks a form-capable host to confirm permitted workspace
+changes and interruptions; it does not grant any action by itself.
+`--allow-emit NAME@VERSION` grants only that signal version; a bare name grants
+version `1`. It requires `--signal-catalog DIR` and a matching
+`NAME@VERSION.json` schema file. The directory is read at MCP startup; files
+alone do not grant emission permission.
+
+## Signal commands
+
+```text
+coco signal list [<WORKSPACE>] [-g] [--name <SIGNAL>] [--after <CURSOR>] [--limit <NUMBER>] [-f] [--json]
+coco signal list -a [--name <SIGNAL>] [--after <CURSOR>] [--limit <NUMBER>] [-f] [--json]
+```
+
+`list` also accepts the alias `ls`.
+`signal list` reads the current repository unless a leading repository path
+is given. An optional workspace name narrows the history; `--global` (`-g`)
+resolves that name across repositories. A full UUID works globally, including
+the UUID of a deleted workspace. `--all-repos` (`-a`) reads every repository
+without a workspace target. `--follow` (`-f`) runs until interrupted. With
+`--json`, it emits one page per line, including the cursor needed to resume.
+See [Publish agent updates](../../guides/signals/) for setup and
+[Signal reference](../signals/) for retention and reader contracts.
+
+## Hook commands
+
+```text
+coco hook (list | ls) [--json]
+coco hook validate [--json]
+coco hook reload [--json]
+coco hook (history | deliveries) [--limit <NUMBER>] [--json]
+```
+
+Hook commands are daemon-wide and do not accept a repository path,
+`--all-repos`, or `--global`. `list` shows loaded hooks and guards without
+revealing their command arguments. `validate` checks the configured file
+without executing commands or contacting the daemon. `reload` validates and
+atomically replaces the running configuration; a failed reload keeps the old
+one. `history` shows the newest 20 post-event delivery outcomes by default;
+set `--limit` from 1 through 100. Its `deliveries` alias is equivalent.
+
+See [Run commands with hooks](../../guides/hooks/) and
+[Protect actions with guards](../../guides/guards/) for setup, or
+[Automation reference](../automation/) for command contracts and retries.

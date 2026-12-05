@@ -1,0 +1,73 @@
+[package]
+name = "codex-coordinator"
+version = "0.15.0"
+edition = "2024"
+rust-version = "1.98.1"
+description = "A local control plane for persistent Codex workspaces"
+license = "MIT"
+repository = "https://github.com/janthmueller/coco"
+homepage = "https://janthmueller.github.io/coco/"
+documentation = "https://janthmueller.github.io/coco/"
+readme = "README.md"
+keywords = ["codex", "agents", "orchestration", "worktree", "cli"]
+categories = ["command-line-utilities", "development-tools"]
+publish = ["crates-io"]
+include = ["/src/**", "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICENSE"]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+excessive_nesting = "deny"
+too_many_lines = "deny"
+
+[lib]
+name = "coco"
+path = "src/lib.rs"
+
+[[bin]]
+name = "coco"
+path = "src/bin/coco.rs"
+
+[[bin]]
+name = "cocod"
+path = "src/bin/cocod.rs"
+
+[[bin]]
+name = "coco-mcp"
+path = "src/bin/coco-mcp.rs"
+
+[dependencies]
+anyhow = "1.0.104"
+async-trait = "0.1.92"
+chrono = { version = "0.4.45", features = ["serde"] }
+clap = { version = "4.6.6", features = ["derive"] }
+crossterm = { version = "0.29.0", default-features = false, features = ["events", "windows", "bracketed-paste"] }
+futures-util = { version = "0.3.34", features = ["sink"] }
+hex = "0.4.3"
+jsonschema = { version = "0.55.1", default-features = false }
+rmcp = { version = "3.11.0", default-features = false, features = ["macros", "server", "transport-io", "elicitation"] }
+rusqlite = { version = "0.41.1", features = ["bundled"] }
+rpassword = "7.5.4"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+sha2 = "0.11.0"
+shlex = "2.0.1"
+tempfile = "3.27.0"
+thiserror = "2.0.20"
+tokio = { version = "1.53.3", features = ["full"] }
+tokio-tungstenite = { version = "0.29.0", default-features = false, features = ["handshake"] }
+toml = "1.1.5"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+unicode-width = { version = "0.2.2", default-features = false }
+uuid = { version = "1.26.0", features = ["serde", "v4", "v7"] }
+
+[dev-dependencies]
+tokio = { version = "1.53.3", features = ["test-util"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.186"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1.1.6", features = ["fs", "process", "time"] }

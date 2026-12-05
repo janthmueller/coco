@@ -1,0 +1,251 @@
+---
+title: Move a workspace to another home
+description: Continue the same Codex conversation and Git work on a different CoCo home.
+---
+
+Use `move` to take a workspace from your workstation to your homelab,
+including its worktree and supported Codex conversation.
+
+First, make sure the project is registered on the destination home.
+Check with `coco --home homelab repo list`. If the checkout already exists
+there, register its path with `coco --home homelab repo add /srv/projects/app`.
+Otherwise, [clone it from your Git server](../homes/#clone-a-repository-on-a-home)
+or [import a local checkout](../homes/#copy-a-local-checkout-to-a-home).
+CoCo creates a new worktree in that repository. You can reuse the same
+repository and Move route for more workspaces.
+
+[Set up the Move route](#set-up-the-two-hosts) once for the two checkouts.
+Then run this from the source repository:
+
+```bash
+coco --home local move fix/login --to homelab
+```
+
+After it succeeds, run `coco --home homelab jump fix/login`.
+You get the same commit, staged and unstaged changes, and non-ignored untracked
+files. A supported existing conversation comes with it. If you haven't started
+one yet, `jump` or `send` starts it on the destination. The destination uses a
+detached worktree and runs on its own home. Use `worker assign` there to
+choose a different worker. A successful move removes the original
+workspace, worktree, and Codex conversation from the source. The original
+Git branch is kept.
+
+## Set up the two hosts
+
+This is an opt-in preview for trusted Linux hosts with OpenSSH and Codex
+0.171.0. Use the same CoCo version on both homes and any source worker.
+After creating a workspace with the default profile and model, you can move it
+without opening it or sending a message first. This requires that execution
+has never been started. Workspaces with custom MCP bindings or resource limits
+are not eligible for that first-use move. If the workspace has run, move it
+while its conversation is idle and its executor can be verified, either on its
+home with systemd or on a reachable [worker](../homes/#set-up-a-worker).
+Conversations forked from another thread are not supported. Close any attached
+Codex windows and stop editing the worktree before moving. Run
+`coco --home local move` from the source repository's main checkout so your
+terminal stays in an existing directory after the move. The registered
+destination repository must contain the workspace's base or another ancestor
+commit you pass as `--anchor FULL_COMMIT_ID`.
+
+1. Start `cocod` with `COCO_EXPERIMENTAL_WORKSPACE_HANDOFF=1` on both hosts.
+   Set `COCO_EXPERIMENTAL_WORKSPACE_MOVE_SOURCE=1`,
+   `COCO_WORKSPACE_EXECUTION=exec-server`, and
+   `COCO_WORKSPACE_CONTAINMENT=systemd` on the source. Set
+   `COCO_EXPERIMENTAL_WORKSPACE_MOVE_TARGET=1` on the destination. The preview
+   disables native Codex hooks and goals in the participating instances.
+2. Provision a dedicated signing key on each host if it does not have one
+   yet. Use that host's `COCO_DATA_DIR` if you configured one:
+
+   ```bash
+   coco_data="${COCO_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/coco}"
+   install -d -m 700 "$coco_data/workspace-transfer-keys"
+   ssh-keygen -t ed25519 -N '' -f "$coco_data/workspace-transfer-keys/signing"
+   coco move-peer identity
+   ```
+
+   Verify both identities through a trusted channel. In each key directory,
+   save the other host's public key as `OTHER_COORDINATOR_ID.pub`. Keep both
+   private signing keys on their own hosts.
+3. On the source, save the destination's ordinary connection if you haven't
+   already. Use a separate SSH login key for Move. Give CoCo its public
+   `.pub` file and the two registered checkout paths:
+
+   ```bash
+   coco home add homelab --ssh homelab-control
+   coco home move-setup --to homelab \
+     --from-repo /srv/projects/app --to-repo /srv/testing/app \
+     --ssh homelab-transfer --public-key ~/.ssh/homelab-transfer.pub
+   ```
+
+   The command prints a repository-specific line for `authorized_keys` on
+   the destination. Install it under the account running CoCo. If you use
+   custom paths, run the printed command in the same environment as
+   `cocod`, for example through your CoCo wrapper. Configure the
+   `homelab-transfer` SSH alias on the source to use only this login key
+   and the verified SSH host key.
+4. On the source, run the same command with `--apply` instead of
+   `--public-key FILE`. CoCo verifies the installed grant and updates the
+   existing saved Home link. If you maintain your own `homes.toml`, add
+   the printed settings to the existing entry yourself; `--apply` can
+   still verify the link.
+
+CoCo checks that the Home connection and the transfer alias lead to the
+same CoCo instance. A Home link on its own does not authorize moves.
+You can also use a known restricted alias directly from the source Home:
+
+```bash
+coco --home local move fix/login --to-ssh OTHER_REPOSITORY_ALIAS
+```
+
+Use the intended repository's alias even when several clones have the same
+Git history. A matching commit does not identify the intended clone.
+
+## Choose a target repository
+
+A Move route pairs one registered source checkout with one registered
+target checkout. Run `home move-setup` once per pair. Give different target
+checkouts separate restricted aliases. If you maintain
+`~/.config/coco/homes.toml` yourself, for example:
+
+```toml
+[homes.homelab]
+ssh = "homelab-control"
+
+[[homes.homelab.move_routes]]
+source = "/srv/projects/app"
+target = "/srv/projects/app"
+ssh = "homelab-transfer-app"
+
+[[homes.homelab.move_routes]]
+source = "/srv/projects/app"
+target = "/srv/testing/app"
+ssh = "homelab-transfer-testing"
+```
+
+`source` is the registered path on the source Home; `target` is the
+registered path on the destination Home.
+
+When routes are configured, `--to homelab` uses only routes for the
+workspace's source repository. With one target it selects it directly;
+with several, it shows their paths. To pick a target without the prompt:
+
+```bash
+coco move fix/login --to homelab --to-repo /srv/testing/app --dry-run
+```
+
+Use the same `--to-repo` to move to that checkout. If the route is missing
+or its SSH grant points to a different checkout, CoCo stops. It does not
+switch to a different route or to the single `move_ssh` alias.
+You can still use an older `move_ssh` alias with `--to-ssh` on the source.
+
+## Start a move from another client
+
+After setting up the two homes above, you can start the same move from a
+laptop without a local checkout. On the client, save both ordinary Home
+connections. Use a separate SSH login key for the Move source and prepare
+its grant:
+
+```bash
+coco home add workstation --ssh workstation-control
+coco home add homelab --ssh homelab-control
+coco home move-setup --from workstation --from-repo /srv/project \
+  --ssh workstation-move --public-key ~/.ssh/workstation-move.pub
+```
+
+Install the printed grant on `workstation` under the account running CoCo.
+Configure `workstation-move` on the client to use that login key. Run the
+same setup with `--apply` instead of `--public-key FILE`. For a manually
+maintained Home entry, add the printed `move_source_ssh` setting under
+`[homes.workstation]` yourself.
+
+Now run `coco move --to homelab` from the client.
+Choose a workspace by its name, repository, and home, then confirm the move.
+If you already know the name, run `coco move fix/login --to homelab`. CoCo
+skips the picker when it finds exactly one match and can check all configured
+homes. With multiple matches or an unreachable home, choose explicitly in the
+terminal or narrow the command with `--home workstation`. Use `--home local`
+to move from this machine, or set `include_local = true` to include it in
+the combined picker.
+
+The workspace is resolved within `/srv/project` on `workstation`. The
+source must have the destination saved under the same name, with a
+restricted alias or routes of its own. The client needs only the ordinary
+destination link: the workspace files go directly between the homes. Use a named `--to`
+destination for this command; `--to-ssh` is for a move run on the source.
+A saved `--move-source-ssh` alias grants one source repository. If you need
+to move a different repository, use an appropriately configured link or run
+the move on the source Home.
+
+## Check before moving
+
+```bash
+coco move fix/login --to homelab --dry-run
+```
+
+The check uses the same source selection and permissions as a move.
+It leaves both workspaces unchanged and reports the first problem it finds,
+such as an active conversation, an unreachable worker, or a missing target
+checkout or Git commit.
+
+Move does not copy ignored files, such as an ignored `.env` or build cache.
+A new move stops if it finds them in the source worktree. Move anything you
+want to keep outside that worktree, then retry. The check also detects
+working files larger than 64 MiB each or 256 MiB in total, including unchanged
+tracked files.
+
+If the workspace has a recorded conversation, the dry run shows its size
+and stops if it exceeds 64 MiB. The move verifies the complete conversation
+in smaller parts. A very large individual turn or a history that cannot be
+fully verified can still block the move after a successful dry run.
+
+If the checks pass, run again without `--dry-run` to move. The actual move
+still checks the full copy and cleanup. The dry run doesn't pack Git history
+or load the conversation's turns. The Git package is limited to 128 MiB
+and the full transfer to 512 MiB. Both homes need the same CoCo build.
+
+## Resume or cancel an interrupted move
+
+CoCo prints a transfer ID before stopping the workspace. While the move is
+pending, the source cannot accept new work. If the connection breaks, use
+`coco --home SOURCE status WORKSPACE` to find the transfer ID (`SOURCE` is
+`local` on the source machine). Repeat the same move with `--transfer-id ID`
+and your original source and destination, even if you think everything
+reached the destination. Omit `--to-repo`; CoCo uses the saved checkout and
+does not let a retry select a different one.
+
+On another client, use `--home SOURCE` on the retry, even if you picked the
+workspace without `--home` initially. Use the source home CoCo printed and
+provide the workspace name or ID. `--transfer-id` resumes a recorded move.
+If it was never recorded, check the source status before starting a fresh move.
+
+For a workspace that ran on a worker, make that worker reachable before
+retrying. CoCo checks the original executor and keeps the move pending if its
+stop can't be confirmed.
+
+If retrying reports that the source stop is unconfirmed, review and stop
+the executor explicitly. For an executor running on its home, this works
+only once CoCo has recorded a stop request for the move:
+
+```bash
+coco --home SOURCE runtime stop WORKSPACE --dry-run
+coco --home SOURCE runtime stop WORKSPACE
+```
+
+Once the stop is confirmed, retry the original move with the same transfer
+ID. The stop alone does not move or remove the workspace. If CoCo cannot
+verify the original executor, the move stays pending.
+
+If you see `Move cleanup pending`, the destination is active but the
+source could not be fully removed. Move any uncopied files, including ignored
+files, out of the old worktree. If you edited a copied file, save your edits
+elsewhere and restore the version you moved. Retry with the same transfer ID.
+Once the destination is confirmed, that retry doesn't need the destination
+online. If the source ran on a worker, keep that worker reachable for the final
+stop check.
+
+Before the source releases ownership, use the same ID with `--cancel`.
+If CoCo hasn't recorded a stop request, you can cancel without stopping the
+executor. If it has, CoCo must confirm the stop before reopening the source.
+If the destination is offline, repeat the cancellation later to free its
+provisional workspace. After release, resume the move instead.
+Cancellation does not remove files from either host.

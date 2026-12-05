@@ -1,0 +1,80 @@
+name: Build release archives
+
+on:
+  workflow_call:
+    inputs:
+      sha:
+        description: Exact public snapshot to build
+        required: true
+        type: string
+      version:
+        description: Stamped Cargo version
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            asset: coco-linux-ubuntu-22.04-x86_64
+            arch: x86_64
+          - os: macos-15
+            asset: coco-macos-15-arm64
+            arch: arm64
+    env:
+      SOURCE_SHA: ${{ inputs.sha }}
+      RELEASE_VERSION: ${{ inputs.version }}
+      BUNDLE_NAME: ${{ matrix.asset }}-v${{ inputs.version }}
+      EXPECTED_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      - name: Verify the snapshot and install its pinned Rust toolchain
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+          toolchain=$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' rust-toolchain.toml)
+          test -n "$toolchain"
+          rustup toolchain install "$toolchain" --profile minimal
+
+      - name: Build and smoke-test all three binaries
+        run: |
+          cargo build --locked --release --bins
+          for binary in coco cocod coco-mcp; do
+            test "$("target/release/$binary" --version)" = "$binary $RELEASE_VERSION"
+            "target/release/$binary" --help >/dev/null
+          done
+
+      - name: Package the native archives
+        run: |
+          mkdir -p "dist/$BUNDLE_NAME"
+          cp target/release/coco target/release/cocod target/release/coco-mcp LICENSE README.md "dist/$BUNDLE_NAME/"
+          tar -czf "dist/$BUNDLE_NAME.tar.gz" -C dist "$BUNDLE_NAME"
+          cd dist
+          shasum -a 256 "$BUNDLE_NAME.tar.gz" > "$BUNDLE_NAME.tar.gz.sha256"
+
+      - name: Retain the checked archives in this Actions run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: coco-bundle-${{ matrix.os }}
+          path: |
+            dist/${{ env.BUNDLE_NAME }}.tar.gz
+            dist/${{ env.BUNDLE_NAME }}.tar.gz.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

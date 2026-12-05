@@ -1,0 +1,154 @@
+name: Release public snapshot
+
+on:
+  workflow_dispatch:
+    inputs:
+      snapshot:
+        description: Full commit SHA of the reviewed public main snapshot
+        required: true
+        type: string
+      publish:
+        description: Publish to GitHub Releases and crates.io instead of only building
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verify:
+    if: github.repository == 'janthmueller/coco' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.qualified.outputs.sha }}
+      version: ${{ steps.qualified.outputs.version }}
+      tag: ${{ steps.qualified.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Require the reviewed Forgejo-stamped public snapshot
+        id: qualified
+        env:
+          RELEASE_SNAPSHOT: ${{ inputs.snapshot }}
+          RELEASE_NOTES_FILE: ${{ runner.temp }}/coco-release-notes.md
+        run: |
+          python3 -B .github/scripts/check_advisory_exceptions.py
+          python3 -B .github/scripts/release_checks.py
+
+  binaries:
+    needs: verify
+    uses: ./.github/workflows/binaries.yml
+    with:
+      sha: ${{ needs.verify.outputs.sha }}
+      version: ${{ needs.verify.outputs.version }}
+
+  package:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          persist-credentials: false
+
+      - name: Check the exact registry package without credentials
+        env:
+          RELEASE_SNAPSHOT: ${{ needs.verify.outputs.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$RELEASE_SNAPSHOT"
+          toolchain=$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' rust-toolchain.toml)
+          test -n "$toolchain"
+          rustup toolchain install "$toolchain" --profile minimal
+          cargo publish --locked --dry-run
+
+  publish:
+    needs: [verify, binaries, package]
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: crates.io
+      url: https://crates.io/crates/codex-coordinator
+    permissions:
+      contents: write
+    env:
+      RELEASE_SNAPSHOT: ${{ needs.verify.outputs.sha }}
+      RELEASE_VERSION: ${{ needs.verify.outputs.version }}
+      RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: coco-bundle-*
+          path: ${{ runner.temp }}/coco-archives
+          merge-multiple: true
+
+      - name: Require registry authorization and install the pinned toolchain
+        env:
+          HAS_CRATES_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN != '' }}
+        run: |
+          test "$HAS_CRATES_TOKEN" = true
+          toolchain=$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' rust-toolchain.toml)
+          test -n "$toolchain"
+          rustup toolchain install "$toolchain" --profile minimal
+
+      - name: Create the new public tag and draft release with checked assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_NOTES_FILE: ${{ runner.temp }}/coco-release-notes.md
+          ARCHIVE_DIR: ${{ runner.temp }}/coco-archives
+        run: |
+          python3 -B .github/scripts/check_advisory_exceptions.py
+          python3 -B .github/scripts/release_checks.py
+          files=()
+          for platform in coco-linux-ubuntu-22.04-x86_64 coco-macos-15-arm64; do
+            archive="$platform-$RELEASE_TAG.tar.gz"
+            checksum="$archive.sha256"
+            test "$(cd "$ARCHIVE_DIR" && sha256sum "$archive")" = "$(<"$ARCHIVE_DIR/$checksum")"
+            files+=("$ARCHIVE_DIR/$archive" "$ARCHIVE_DIR/$checksum")
+          done
+          existing_tag=$(git ls-remote --refs origin "refs/tags/$RELEASE_TAG")
+          existing_release=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq ".[] | select(.tag_name == \"$RELEASE_TAG\") | .id")
+          if [ -n "$existing_tag" ] || [ -n "$existing_release" ]; then
+            echo 'This tag or release already exists. Inspect it; this workflow never overwrites it.' >&2
+            exit 1
+          fi
+          curl --fail --silent --show-error --max-time 20 https://index.crates.io/co/de/codex-coordinator |
+            jq -se --arg version "$RELEASE_VERSION" 'length > 0 and all(.[]; .name == "codex-coordinator" and .vers != $version)' >/dev/null
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/$RELEASE_TAG" -f sha="$RELEASE_SNAPSHOT" >/dev/null
+          gh release create "$RELEASE_TAG" "${files[@]}" Cargo.lock \
+            --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "$RELEASE_TAG" --notes-file "$RELEASE_NOTES_FILE"
+
+      - name: Publish the tagged Cargo package
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          test -n "$CARGO_REGISTRY_TOKEN"
+          test "$(git ls-remote --refs origin "refs/tags/$RELEASE_TAG")" = "$(printf '%s\trefs/tags/%s' "$RELEASE_SNAPSHOT" "$RELEASE_TAG")"
+          python3 -B .github/scripts/check_advisory_exceptions.py
+          cargo publish --locked
+
+      - name: Make the prepared GitHub release public
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git ls-remote --refs origin "refs/tags/$RELEASE_TAG")" = "$(printf '%s\trefs/tags/%s' "$RELEASE_SNAPSHOT" "$RELEASE_TAG")"
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest

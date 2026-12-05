@@ -1,0 +1,47 @@
+services:
+  worker:
+    image: busybox:1.37.0
+    pull_policy: never
+    init: true
+    user: "${COCO_PROOF_USER:?}"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 96
+    mem_limit: 512m
+    cpus: 1.0
+    working_dir: "${COCO_PROOF_WORKTREE:?}"
+    environment:
+      HOME: /tmp/home
+      CODEX_HOME: /tmp/codex-home
+      SHELL: /bin/sh
+      COCO_PROOF_PRIVATE: "${COCO_PROOF_PRIVATE:?}"
+      COCO_PROOF_DIGEST: "${COCO_PROOF_DIGEST:?}"
+    tmpfs:
+      - /tmp:mode=1777,size=64m
+    volumes:
+      - type: bind
+        source: "${COCO_PROOF_CODEX:?}"
+        target: /proof/codex
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${COCO_PROOF_SHARED:?}"
+        target: "${COCO_PROOF_SHARED:?}"
+        bind:
+          create_host_path: false
+    entrypoint:
+      - /bin/sh
+      - -euc
+      - |
+        mkdir -p "$$HOME" "$$CODEX_HOME" "$$COCO_PROOF_PRIVATE"
+        printf '%s\n' worker-private > "$$COCO_PROOF_PRIVATE/identity"
+        exec timeout 120 /proof/codex exec-server --listen ws://127.0.0.1:41771 \
+          --ws-auth capability-token --ws-token-sha256 "$$COCO_PROOF_DIGEST"
+    healthcheck:
+      test: [CMD, wget, -q, -T, '1', -O, /dev/null, 'http://127.0.0.1:41771/readyz']
+      interval: 500ms
+      timeout: 2s
+      retries: 12
