@@ -38,8 +38,16 @@ export default defineConfig({
           label: 'Everyday work',
           items: [
             { label: 'Run and navigate agents', slug: 'guides/workspaces' },
-            { label: 'Work from another machine', slug: 'guides/homes' },
-            { label: 'Move a workspace', slug: 'guides/move' },
+            {
+              label: 'Across machines',
+              collapsed: true,
+              items: [
+                { label: 'Connect to a home', slug: 'guides/homes' },
+                { label: 'Bring a repository to a home', slug: 'guides/home-repositories' },
+                { label: 'Run commands on a worker', slug: 'guides/workers' },
+                { label: 'Move a workspace', slug: 'guides/move' },
+              ],
+            },
             { label: 'Use natural language', slug: 'guides/ai' },
             { label: 'Choose code and context', slug: 'guides/context' },
             { label: 'Models and profiles', slug: 'guides/execution-profiles' },

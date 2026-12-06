@@ -1,425 +1,91 @@
 ---
 title: Work from another machine
-description: Use CoCo from your terminal while your workspaces live on another machine.
+description: Connect to a CoCo home and open its workspaces from your terminal.
 ---
 
-Use your local `coco` to create, check, and open workspaces on another machine.
-A **workspace home** is the CoCo installation that keeps the worktree and
-Codex conversation. You stay in your terminal, including when you use `jump`.
+Create, check, and open workspaces from your laptop while your code and
+conversations stay on another machine. That machine is the workspace's
+**home**.
 
 ## Set up a home
 
-This preview uses an OpenSSH alias with key authentication and a verified host
-key. Connect as the user running `cocod`. The home needs Codex installed and
-the same CoCo build as the client. The client needs only `coco` and `ssh`.
-If you use custom CoCo paths, use the same environment for SSH commands as
-for `cocod`.
+[Install the same CoCo build](../../installation/) on both machines. The
+home needs Git and configured Codex; the client needs `coco` and OpenSSH.
 
-On the client, add the home and check that you can use it:
+**On the home**, start CoCo as the user you'll connect as:
+
+```bash
+cocod
+```
+
+Leave it running, or use the existing `cocod` if one is already running.
+
+**On the client**, make sure you have an SSH alias for that user with key
+authentication and a verified host key. Here the alias and the name in CoCo
+are both `homelab`:
 
 ```bash
 coco home add homelab --ssh homelab
-coco home list
 coco --home homelab status
 ```
 
-`--ssh` names the entry in your client's SSH config. If `coco` isn't on the
-home's SSH command path, pass `--coco /opt/coco/bin/coco`. Run `coco home add`
-in a terminal to enter the home name and SSH alias interactively. CoCo saves
-the home on this client once the connection check passes.
-When [setting up workspace moves](../move/), you can save a separate
-restricted SSH alias with `--move-ssh ALIAS`.
-For a [client allowed to start moves from a repository](../move/#start-a-move-from-another-client),
-save its source alias with `--move-source-ssh ALIAS`.
-
-To configure homes manually instead, add `~/.config/coco/homes.toml`:
-
-```toml
-[homes.homelab]
-ssh = "homelab"
-# If coco isn't on the home's SSH command path, set its absolute path:
-# coco = "/opt/coco/bin/coco"
-```
-
-Set the SSH user, port, and key in your SSH config. If you use
-`XDG_CONFIG_HOME`, put the file under its `coco` directory instead.
-`COCO_HOMES_PATH` can point to a specific existing file. `home add` keeps
-its saved entries alongside this file and leaves manual entries unchanged.
-
-`home list` shows the SSH alias and where each entry came from, even when
-the home is offline. If the same name points to different destinations,
-resolve the conflict before using that name.
-
-### Forget a home on this client
-
-```bash
-coco home remove homelab
-```
-
-This forgets the connection saved by `home add`, even if the home is offline.
-The home's workspaces, running work, and other clients keep working as
-before. If you configured the home in `homes.toml`, manage that entry there.
+CoCo saves the link after checking that it can reach the home. A successful
+`status` can be empty until you create a workspace.
 
 ## Open a workspace
 
-To make a checkout appear in the Create picker, register it using its
-absolute path on the home. If you already know that path, you can also
-pass it directly to `create` to register and use the checkout in one step.
+Use the absolute path of a Git checkout **on the home**. CoCo registers it
+when you create the first workspace there:
 
 ```bash
-coco repo list
-coco --home homelab repo add /srv/project
-coco create fix/login
-coco send
-coco jump
-```
-
-`create` shows repositories with their homes beside them. If there is one
-registered repository and all homes could be checked, CoCo uses it directly.
-In guided creation, check **Location** for the home and repository path
-before you confirm. If it is wrong, cancel and choose a different repository.
-`send` and `jump` show a `repository · home` hint, plus the state and a
-different branch name when available. For `send`, choose the workspace first,
-then enter the message.
-
-### See or remove a registered checkout
-
-`coco repo list` shows the same configured homes as the Create picker.
-Use `coco --home NAME repo list` to see just one. If a home can't be reached,
-CoCo shows which homes it couldn't check and keeps the results it did find.
-
-To take a checkout off a remote home's list, pass that home and its absolute
-path:
-
-```bash
-coco --home homelab repo remove /srv/project
-```
-
-This leaves the checkout and its Git history in place. Delete its CoCo
-workspaces before removing the registration.
-
-## Copy a local checkout to a home
-
-Use `repo import` to bring a checkout from this computer to a configured Linux
-home. The home must have [imports enabled](#enable-imports-on-a-linux-home).
-Git must be installed on both machines. You do not need a Git remote, a
-pushed branch, or a local `cocod`.
-
-```bash
-cd ~/src/project
-coco repo import
-# Choose a checkout and homelab, then confirm the review.
-coco --home homelab repo list
-```
-
-The picker shows the current checkout and the repo's other local worktrees
-with their branches, commits and paths. You can also enter a checkout path,
-including when you start outside a repo. The review shows what will be
-copied before anything is sent.
-
-CoCo creates and registers a new checkout named `project`, even if you
-pick one of its linked worktrees. The source stays as it was. By default,
-only committed Git history, local branches and tags are copied.
-
-Pass a path to skip the source and change pickers. Add `-i` to review that
-path and your carry flags interactively. Pass `--home homelab` to skip
-choosing a home; it is required without interactive input. For example:
-
-```bash
-coco --no-input --home homelab repo import ~/src/project -d
-```
-
-Use `--carry-changes` for staged and unstaged tracked changes, or `-d` to
-include non-ignored untracked files too. See the
-[repository command reference](../../reference/cli/#repository-commands)
-for limits and recovery.
-
-### Enable imports on a Linux home
-
-On the home, create a private directory (mode `0700`) owned by the user running
-`cocod`. Give a separate client key permission to import there. For example,
-add this entry to the home user's `authorized_keys`, substituting the actual
-CoCo path, directory and dedicated public key:
-
-```text
-restrict,command="/opt/coco/bin/coco repo receive-import --root /home/coco/imports" ssh-ed25519 <import public key>
-```
-
-Configure a separate SSH alias on the client, such as `homelab-import`, with
-that key and the verified home host key. In your `[homes.homelab]` entry, set
-`repo_import_ssh = "homelab-import"`. Alternatively, add the home with
-`--repo-import-ssh homelab-import`. For an existing entry saved by
-`home add`, use `home remove` and add it again with its original options and
-the new flag. Only grant imports to clients you trust to add code to this
-home.
-
-## Clone a repository on a home
-
-If your Git repository already lives on a Git server, CoCo can clone and
-register it on a Linux home in one step:
-
-```bash
-coco --home homelab repo clone ssh://git@git.example.com/team/project.git
-coco --home homelab repo list
-```
-
-Omit `--home` in a terminal to choose a home and confirm the clone. The
-home must have access to the Git server. Use `https://` for a repository
-that needs no login, or `ssh://` with a key and the Git server's host key
-already configured on the home. You do not need a local checkout.
-
-To allow cloning, reuse the [import SSH setup](#enable-imports-on-a-linux-home)
-and add `--clone-origin` to the restricted command on the home:
-
-```text
-restrict,command="/opt/coco/bin/coco repo receive-import --root /home/coco/imports --clone-origin ssh://git@git.example.com" ssh-ed25519 <import public key>
-```
-
-The origin is the part before the repository path, including the scheme,
-SSH user and port if present. Repeat `--clone-origin` for each Git server
-you want to allow. The example permits this key to request clones from
-`ssh://git@git.example.com` into `/home/coco/imports`. Existing checkouts
-stay in place. The client can clone any repository the home's Git key can
-read at that origin, so use a read-only key with the appropriate access.
-To bring commits or changes that are only on your computer,
-use [import](#copy-a-local-checkout-to-a-home) instead.
-
-## Choose which home to use
-
-Add more `[homes.NAME]` entries if needed. Use `--home NAME` to narrow a
-command to one home. A leading path without `--home` refers to this machine.
-For a path on another home, pass both the home and its absolute path.
-
-```bash
-coco --home homelab status
 coco --home homelab /srv/project create fix/login
-coco --home local status -a
+coco --home homelab /srv/project status fix/login
+coco --home homelab /srv/project jump fix/login
 ```
 
-Set `include_local = true` before the `[homes.NAME]` sections to include
-your local CoCo instance in the pickers and combined status. You can
-always use `--home local` directly. Older `default_home` settings no
-longer route commands; replace `default_home = "local"` with
-`include_local = true` to keep local discovery.
+You get the Codex terminal UI in the workspace from your client. If the
+checkout isn't on the home yet, [clone or import it](../home-repositories/).
+To add an existing checkout to the Create picker without starting anything,
+use `coco --home homelab repo add /srv/project`.
 
-### Where commands run
+## Find work across homes
 
-With no worker assigned, Codex runs workspace commands on the workspace's
-home. For example, a workspace created on `homelab` runs its builds and
-tests there even if you open it from a laptop. Use `--home local` to
-create a workspace whose home and execution are both on this machine.
-
-If this machine is already a worker on your home, create a workspace
-that runs here in one step:
-
-```bash
-coco --home homelab /srv/project create fix/login --here -i
-```
-
-The review shows the home and repository under **Location**, and the
-chosen worker under **Execution**. Without a home or path, the usual
-repository picker selects the home first. CoCo stops before creating
-anything if the selected home doesn't recognize this worker.
-
-### Set up a worker
-
-Use a worker to run builds and tests on another machine while the worktree
-and conversation stay with the workspace's home. This preview requires
-Codex **0.171.0** and the same CoCo build on both machines. The worker needs
-Linux with cgroup v2 and a running systemd user manager. Keep that manager
-running after logout if the worker should accept work while you're away.
-Make `cocod`, `codex` and Git available to the worker account over SSH, and
-include Git in the systemd user services' `PATH` too.
-
-#### Prepare the home
-
-Give the home and worker read/write access to the **same files at the same
-absolute paths**. For example, mount an NFS share at `/mnt/coco` on both
-machines, with a clean checkout at `/mnt/coco/project`. Share the checkout,
-its Git common directory, and the CoCo worktrees. Keep the home's Codex and
-CoCo data directories on its local disk.
-
-On the home, create `environments.toml` in `~/.codex` (or `$CODEX_HOME` if
-set) with only these settings. Use a separate Codex home if yours already
-has environment settings you need to keep. Enabling the preview disables
-Codex's own hooks and goals on this home.
-
-```toml
-default = "none"
-include_local = true
-```
-
-Make sure no `CODEX_EXEC_SERVER_*` overrides are set in `cocod`'s environment.
-Start `cocod` with these settings, or add them to your service and restart it
-once work is idle:
-
-```bash
-COCO_EXPERIMENTAL_REMOTE_WORKERS=1 \
-  COCO_ALLOW_WORKER_REGISTRATION=1 \
-  COCO_WORKTREES_DIR=/mnt/coco/worktrees \
-  cocod
-```
-
-#### Register the worker
-
-On the worker, run these as the account that will execute the work. Use
-`homelab` as the SSH alias **from the worker to the home** and
-`laptop-from-homelab` as the SSH alias **from the home to the worker**.
-Both aliases need key authentication and verified host keys.
-
-```bash
-coco home add homelab --ssh homelab # Skip if already added on this machine.
-coco --home homelab worker setup laptop --ssh laptop-from-homelab
-coco --home homelab doctor --worker laptop
-```
-
-`doctor` checks SSH and the worker's execution prerequisites. It does not
-check a workspace's shared files. The worker is available as soon as it is
-registered; there's no separate worker daemon to start. If the reply is lost,
-repeat the same setup command.
-
-#### Use the worker from your terminal
-
-On any client with [the home configured](#set-up-a-home), create and open a
-fresh workspace. Only the home needs to reach the worker over SSH.
-
-```bash
-coco --home homelab /mnt/coco/project create fix/login --worker laptop
-coco --home homelab /mnt/coco/project status fix/login
-coco --home homelab /mnt/coco/project jump fix/login
-```
-
-Status shows `laptop` as the assigned worker. In the Codex UI, ask Codex to
-run `hostname` to check where workspace commands actually run.
-
-You can also [copy a conversation on the same home](../context/#reuse-a-conversation)
-with `-c` while choosing the worker. The source can keep working.
-
-#### Register manually instead
-
-To manage workers through configuration, run `coco worker setup` and
-choose **Print TOML only**, or pass the name and alias without `--home`.
-Paste the block into `~/.config/coco/workers.toml` on the home, or use its
-configured path (`XDG_CONFIG_HOME` or `COCO_WORKERS_PATH`). Restart `cocod`
-when idle to load manual edits. You can leave `COCO_ALLOW_WORKER_REGISTRATION`
-unset for this method.
-
-Repeating setup keeps the same worker ID. By default, it is stored in the
-worker account's `~/.local/share/coco/worker`. Keep this directory on the
-worker. If you set `COCO_WORKER_STATE_DIR`, use the same path in the login
-shell and over SSH.
-
-### Change where a workspace runs
-
-Use `worker list` to see configured workers. `worker assign` searches
-configured homes for the workspace and shows its home in the review. Pick
-the workspace if several share the name, or narrow the search with
-`--home NAME`. Use `--dry-run` to review without making a change. The home,
-worktree and conversation stay the same:
-
-```bash
-coco --home homelab worker list
-coco worker assign fix/login workstation --dry-run
-coco worker assign fix/login --here
-coco worker assign fix/login --on-home
-```
-
-Use `--here` with `create` or `worker assign` to run commands on the machine
-where you invoke CoCo.
-When the workspace lives on another home, this machine must already be a
-Linux worker configured on that home. Run CoCo from the worker account. If
-the workspace's home is already on this machine, it uses the built-in
-execution there. When creating on a remote worker, use a persistent workspace.
-You can copy a conversation from its home; save compaction for workspaces
-that execute on their home.
-
-Finish the workspace's current turn and exit its Codex UI before switching.
-CoCo waits for Codex to release the conversation, which can take about a minute.
-A workspace with its own Codex subagent threads cannot switch where it runs,
-even if those threads are archived.
-
-You can switch a workspace created with `-c` without copying its conversation
-again. If you also used `-C`, let the workspace finish shortening its context
-on its home first. The new executor starts on your next `send` or `jump`.
-
-If the workspace already ran on its home, CoCo must verify that its isolated
-Linux executor has stopped. For shared or unverified home execution, choose
-a worker when creating a new workspace with `coco create NAME --worker WORKER`.
-
-If a stop is unconfirmed, retry the assignment. To keep execution on its
-home, retry with `--on-home`. CoCo checks the old executor before allowing
-new work.
-
-### Remove a registered worker
-
-Choose the home that registered the worker:
-
-```bash
-coco --home homelab worker remove laptop
-```
-
-The home needs `COCO_ALLOW_WORKER_REGISTRATION=1`. Reassign or delete any
-workspaces still bound to the worker. Closed workspaces count too; reopen
-one before reassigning it. The worker can be offline. Removing its
-registration keeps the worker's files, identity and SSH settings. Manage
-entries from `workers.toml` in that file.
-
-## Check all homes at once
-
-With homes configured, run `coco status` without a workspace, home, or path
-to see work across them. The **HOME** column tells you where to find each
-workspace. The **WORKER** column appears when a listed workspace is assigned
-to a worker. It shows where commands are assigned to run, even while the
-workspace is idle. `—` means commands run on its home. Sort and filter the
-combined list as usual:
-
-```bash
-coco status --sort state,recent --exclude-state unloaded
-coco status -f --sort state,recent
-coco status -f --runtime
-coco status -t
-```
-
-Use `--runtime` to see the executor alongside its assignment. A worker can
-lose its connection while the conversation still shows `Idle`. A named
-`status` shows both without a flag.
-
-`-f` keeps the overview live until Ctrl+C. If a home disconnects, CoCo marks
-it unavailable, keeps updating the other homes, and reconnects automatically.
-`-t` groups by home and repository. `-q` shows quota separately for each home.
-Use `--home NAME` to view or follow only that home.
-
-## Find a workspace without naming its home
+With remote homes configured, `coco status` without a path or name lists
+their workspaces. The **HOME** column identifies where each workspace lives.
+Use `coco status -f` to keep watching or `coco status -t` to group by home and
+repository. If a home goes offline, CoCo reports it and keeps showing results
+from the others. Follow reconnects when the home comes back. Add `-q` to
+see account quota by home.
 
 ```bash
 coco status fix/login
-coco status fix/login -f
-coco send fix/login "Fix the redirect"
+coco send fix/login "Check the redirect"
 coco jump fix/login
 ```
 
-`status fix/login` shows details if it finds one match. Names are unique
-within a repository, so the same name can match several workspaces. CoCo
-lists their homes, repository paths, and IDs. Use an exact ID or narrow the
-search with `--home NAME` and a repository path. A named `-f` follows the
-resolved workspace only; it doesn't switch to another match if that home
-disconnects.
+Omit the name with `send` or `jump` to pick a workspace. If a name matches
+several workspaces, those commands let you choose; `status` lists the
+matches. To select one directly, pass its full workspace ID or narrow the
+search with `--home NAME` and a repository path. A leading path without
+`--home` is a path on this machine.
 
-`coco send fix/login "…"` sends to one workspace. If the name matches more
-than one workspace or a home can't be checked, choose a target before sending.
-In a script, specify `--home NAME` and an exact workspace ID if the result
-isn't unique. If a send loses its reply, use the home, workspace ID, and
-operation ID CoCo reports. Retry the same message only on that home.
+If a home can't be checked, confirm the target before sending or opening
+a workspace. Following a named workspace keeps watching the one you chose.
 
-`coco jump fix/login` searches your configured homes. If the name matches
-more than one workspace, pick the one you want. If a home can't be checked,
-CoCo names it and asks before opening a match on a reachable home.
-With `--no-input`, pass an explicit scope when CoCo can't choose a unique match.
+With remote homes configured, use `--home local` to work with your local
+CoCo instance, or set `include_local = true` to include it in unscoped
+pickers and status.
+
+## Where commands run
+
+By default, builds and tests run on the workspace's home, even when you
+open it from a different computer. [Set up a worker](../workers/) to run
+those commands on another machine. To move the worktree and conversation
+instead, [move the workspace to another home](../move/).
 
 ## Close, reopen, or delete work on a home
 
-Use the same [cleanup commands](../cleanup/) from your own terminal. For
-example, review and close a workspace, then reopen it later:
+Use the same [cleanup commands](../cleanup/) from your own terminal:
 
 ```bash
 coco --home homelab close fix/login --dry-run
@@ -427,54 +93,49 @@ coco --home homelab close fix/login
 coco --home homelab reopen fix/login
 ```
 
-You can omit `--home` to search configured homes. If several workspaces
-match or a home can't be checked, choose a workspace in the picker or pass
-its home and exact ID. Existing checks and confirmation prompts still apply.
+If a change loses its connection, check the reported home and workspace ID
+before repeating it.
 
-If the connection drops during a change, CoCo doesn't retry it. Check the
-workspace on the reported home by ID before making another change.
+## Manage home links
 
-### Recover a lost worker runtime
+`coco home list` shows your saved links even when a home is offline. Run
+`coco home add` without arguments for guided setup. If `coco` isn't on the
+home's SSH command path, specify its absolute path with `--coco`. When
+you customize CoCo's paths on the home, use the same environment for SSH
+commands as for `cocod`.
 
-When a lost worker runtime is blocking cleanup, review the stop target on
-the workspace's home and confirm it:
+To configure the link yourself, add it to `~/.config/coco/homes.toml`:
 
-```bash
-coco --home homelab runtime stop fix/login --dry-run
-coco --home homelab runtime stop fix/login
+```toml
+[homes.homelab]
+ssh = "homelab"
+# coco = "/opt/coco/bin/coco"
 ```
 
-This keeps the worktree and conversation. If the repository checkout is
-unavailable, omit the repository path and use the workspace name or ID on
-its home. CoCo won't interrupt a running turn. If it can't verify the stop,
-restore the worker's connection before reviewing it again.
+Put `include_local = true` above the `[homes.NAME]` sections if you also want
+your local workspaces included. Replace an older `default_home = "local"`
+setting with `include_local = true`. If you set `XDG_CONFIG_HOME` or
+`COCO_HOMES_PATH`, use that configuration location instead. Links saved by
+`home add` leave manually configured entries unchanged.
+
+### Forget a home on this client
+
+```bash
+coco home remove homelab
+```
+
+This forgets the link saved by `home add`, even when the home is offline.
+Workspaces, running work, and other clients are unaffected. For a manually
+configured home, remove its entry from `homes.toml` instead.
 
 ## Diagnose a workspace connection
 
-If `send` or `jump` cannot reach a workspace, check its home and checkout:
-
 ```bash
-coco doctor --workspace fix/login
-coco --home homelab doctor --workspace fix/login --json
+coco --home homelab doctor --workspace fix/login
 ```
 
-The report separates the home connection, the home checkout, and any
-assigned worker and its checkout. If a worker checkout fails, check that
-the home and worker can read the expected worktree and Git directory at the
-same paths. The checkout must also match the saved branch or detached state.
-A successful check confirms read access and matching checkout information;
-it does not verify that both machines write to the same files.
+The report checks the connection, checkout, and any assigned worker. If the
+worker's checkout check fails, see [Check a worker connection](../workers/#check-a-worker-connection).
 
-## Answer a request from your terminal
-
-When `coco status fix/login` shows a decision ID, pass it to
-`coco decide <DECISION_ID>`. CoCo opens the prompt on the home that owns
-that request. If a home can't be checked or the ID matches more than one
-home, use `coco --home NAME decide <DECISION_ID>`. A request that's already
-been answered can't be sent again.
-
-The preview supports `create`, `send`, `status`, `list`, `jump`, `decide`,
-and `worker assign`, plus `repo add`, `repo list`, `repo remove`, `worker list`,
-`model list`, and `doctor`. Use `--home NAME` to target a specific home
-remotely. `jump` requires a terminal. A connection error does not retry a
-change; check the home's status before repeating it.
+When `status` shows a decision ID, use `coco --home homelab decide <DECISION_ID>`
+to answer the request from your terminal.

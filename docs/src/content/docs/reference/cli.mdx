@@ -154,7 +154,7 @@ path and carry flags. Without interactive input, `PATH` defaults to `.`; do
 not use `-i` in that case.
 
 Without `--home`, the picker lists only remote homes with a
-[separate import SSH alias](../../guides/homes/#enable-imports-on-a-linux-home).
+[separate import SSH alias](../../guides/home-repositories/#enable-imports-on-a-linux-home).
 Use `--home NAME` to skip choosing a home; it is required without interactive
 input. CoCo creates a fresh checkout under the home's import directory. It
 uses the repo's primary checkout name even when you select a linked worktree.
@@ -183,7 +183,7 @@ If a connection ends before success is confirmed, check
 If a verified checkout exists without a registration and there is no
 destination conflict, use `repo add` with its absolute path on that home.
 
-`repo clone` fetches an [approved Git URL](../../guides/homes/#clone-a-repository-on-a-home)
+`repo clone` fetches an [approved Git URL](../../guides/home-repositories/#clone-a-repository-on-a-home)
 from the home and registers the server's default checkout. Use `--home NAME`
 to skip the home picker and review; without a terminal, it is required.
 Use an explicit `https://` or `ssh://` URL without passwords, query strings,
@@ -317,13 +317,13 @@ this machine, or use `--on-home` for the machine where the worktree and
 conversation live. A workspace created with `-c` keeps its saved conversation
 when you switch workers.
 Use `--dry-run` to review the change and `--yes` to confirm it in a script.
-See [worker setup](../../guides/homes/#set-up-a-worker) for configuration
-and [switching execution](../../guides/homes/#change-where-a-workspace-runs)
+See [worker setup](../../guides/workers/#set-up-a-worker) for configuration
+and [switching execution](../../guides/workers/#change-where-a-workspace-runs)
 for when a switch is safe.
 
 `worker remove` (`rm`) removes an unused registration on one home. Use
 `--home local` for the local home. If the reply is lost, check `worker list`
-on that same home. See [removing a worker](../../guides/homes/#remove-a-registered-worker).
+on that same home. See [removing a worker](../../guides/workers/#remove-a-registered-worker).
 
 ## Workspace directories
 
@@ -456,8 +456,8 @@ conversation on the selected home. Use `--worker NAME` to choose a named
 worker instead. Both are experimental for remote execution. A remote worker
 requires a persistent workspace. Use `-c` if you want to copy a conversation
 from the selected home. With neither placement flag, commands run on the
-workspace's home. See [where commands run](../../guides/homes/#where-commands-run)
-for the worker setup requirements.
+workspace's home. See [worker setup](../../guides/workers/#set-up-a-worker)
+for the requirements.
 
 `--base-workspace` selects another workspace's committed `HEAD` in the selected
 repository as code. `--context`/`-c` independently forks conversation history
@@ -518,7 +518,7 @@ Omitted values use interactive input only as described above. A targetless
 combined with `--json`. Quote messages containing spaces. `send` returns after
 Codex accepts the turn; `send --wait` instead prints that exact turn's final
 response. `status --follow` watches until Ctrl+C and never prints conversation
-messages. In a [combined home view](../../guides/homes/#check-all-homes-at-once),
+messages. In a [combined home view](../../guides/homes/#find-work-across-homes),
 unavailable homes are retried while the rest of the view stays live.
 `list` and `status` inspect without creating or loading conversation context;
 `send` and `jump` activate it when needed.
@@ -955,7 +955,7 @@ With `--quota`, single-home status JSON adds one top-level `accountQuota`
 object with all returned limits, windows, reset timestamps, and availability.
 It is never copied into individual workspace rows.
 
-In the [combined home overview](../../guides/homes/#check-all-homes-at-once),
+In the [combined home overview](../../guides/homes/#find-work-across-homes),
 each row includes its `home` name. The top-level `homes` array lists the
 checked names and their `available` flags, with `accountQuota` on each
 available home when requested. `complete: false` means one or more homes

@@ -1,0 +1,100 @@
+---
+title: Bring a repository to a home
+description: Clone from a Git server or bring a local Git checkout to a CoCo home.
+---
+
+To [create a workspace on a home](../homes/#open-a-workspace), first give that
+home a Git checkout. If it already has one, use its path directly. Otherwise,
+choose:
+
+- [Import](#copy-a-local-checkout-to-a-home) if your code or changes are on
+  this computer.
+- [Clone](#clone-a-repository-on-a-home) if the home can get the code from a
+  Git server.
+
+Both require a configured Linux home with [repository transfers enabled](#enable-imports-on-a-linux-home).
+
+## Copy a local checkout to a home
+
+Run this from your project on the client:
+
+```bash
+cd ~/src/project
+coco repo import
+coco --home homelab repo list
+```
+
+Choose a checkout and `homelab`, then confirm the review. The picker shows
+the current checkout and the repository's other worktrees with their paths.
+You can also enter a checkout path when you start outside a repo.
+
+CoCo creates and registers a new checkout named `project`. The source stays
+as it was. By default, import copies committed history, local branches, and
+tags. Both machines need Git; the client doesn't need a running `cocod`, a
+Git remote, or a pushed branch.
+
+To include your changes, select them in the picker. In scripts, pass the
+source path and home explicitly:
+
+```bash
+coco --no-input --home homelab repo import ~/src/project -d
+```
+
+Use `--carry-changes` for staged and unstaged tracked changes, or `-d` to
+include non-ignored untracked files too. Use `-i` to review a supplied path
+and your carry flags interactively. See the [repository command reference](../../reference/cli/#repository-commands)
+for limits and recovery.
+
+## Clone a repository on a home
+
+```bash
+coco --home homelab repo clone ssh://git@git.example.com/team/project.git
+coco --home homelab repo list
+```
+
+CoCo clones and registers the checkout on the home. Omit `--home` in a
+terminal to choose a home and confirm. Use `https://` for a repository that
+needs no login, or `ssh://` with a key and the Git server's host key already
+configured on the home. You do not need a local checkout.
+
+To allow cloning, use the [import SSH setup](#enable-imports-on-a-linux-home)
+and add `--clone-origin` to the restricted command on the home:
+
+```text
+restrict,command="/opt/coco/bin/coco repo receive-import --root /home/coco/imports --clone-origin ssh://git@git.example.com" ssh-ed25519 <import public key>
+```
+
+The origin is the part before the repository path, including the scheme,
+SSH user, and port if present. Repeat `--clone-origin` for each Git server
+you want to allow. The client can clone any repository the home's Git key
+can read at that origin, so use a read-only key with the appropriate access.
+
+## Enable imports on a Linux home
+
+On the home, create a private directory (mode `0700`) owned by the user
+running `cocod`. Give a separate client key permission to write there.
+Add this entry to the home user's `authorized_keys`, replacing the CoCo
+path, directory, and public key with your own:
+
+```text
+restrict,command="/opt/coco/bin/coco repo receive-import --root /home/coco/imports" ssh-ed25519 <import public key>
+```
+
+Configure a separate client SSH alias, such as `homelab-import`, with that
+key and the verified home host key. In the `[homes.homelab]` entry, set
+`repo_import_ssh = "homelab-import"`. Alternatively, add the home with
+`--repo-import-ssh homelab-import`. For a saved entry, use `home remove` and
+add it again with its original options plus the new flag. Only grant
+imports to clients you trust to add code to this home.
+
+## Stop listing a checkout
+
+Use `coco --home homelab repo list` to see registered checkouts on the home.
+Remove a registration by its absolute path on that home:
+
+```bash
+coco --home homelab repo remove /srv/project
+```
+
+Delete its CoCo workspaces first. The checkout and its Git history stay
+in place.

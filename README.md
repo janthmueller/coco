@@ -26,15 +26,15 @@ CoCo uses Codex App Server and your existing Codex login and configuration.
 
 ## Install
 
-You need Git, configured Codex, and Rust 1.98.1 or newer. Install the published
-package with Cargo:
+You need Git and a configured Codex installation. To install with Cargo, you
+also need Rust 1.98.1 or newer, a C compiler, and a linker:
 
 ```bash
 cargo install --locked codex-coordinator
 ```
 
 See [Installation](https://janthmueller.github.io/coco/installation/) for
-release binaries, Nix, development builds, and setup.
+release binaries, Nix, and building from source.
 
 Run `coco doctor` to check your installation and workspace connections.
 See [Troubleshooting](https://janthmueller.github.io/coco/reference/current-limitations/#check-your-setup)
@@ -64,6 +64,9 @@ Each agent works in a separate Git checkout, called a worktree. The start
 commands return while work continues. Use `jump` to read the conversation,
 answer questions, or continue in the Codex terminal UI. Leaving that UI keeps
 active work running.
+
+You can also [work from another machine](https://janthmueller.github.io/coco/guides/homes/)
+while your checkouts and conversations stay on your workstation or server.
 
 ## Build your workflow
 

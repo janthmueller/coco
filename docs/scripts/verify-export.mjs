@@ -12,6 +12,8 @@ const requiredPages = [
   'getting-started/index.html',
   'guides/workspaces/index.html',
   'guides/homes/index.html',
+  'guides/home-repositories/index.html',
+  'guides/workers/index.html',
   'guides/move/index.html',
   'guides/ai/index.html',
   'guides/context/index.html',
@@ -81,7 +83,6 @@ assert(
   `internal documentation leaked into the Pages artifact: ${forbiddenPaths.join(', ')}`,
 );
 
-const htmlFiles = files.filter((file) => file.endsWith('.html'));
 const forbiddenInternalMarkers = [
   'type: Working Document',
   'main — repository foundation',
@@ -91,10 +92,17 @@ const forbiddenInternalMarkers = [
   'worker MCP architecture',
 ];
 const fileSet = new Set(files);
+const pages = await Promise.all(
+  files.filter((file) => file.endsWith('.html')).map(async (file) => [
+    file,
+    await readFile(join(outputDirectory, file), 'utf8'),
+  ]),
+);
+const idsByPage = new Map(
+  pages.map(([file, contents]) => [file, fragmentIds(contents)]),
+);
 
-for (const file of htmlFiles) {
-  const contents = await readFile(join(outputDirectory, file), 'utf8');
-
+for (const [file, contents] of pages) {
   for (const marker of forbiddenInternalMarkers) {
     assert(
       !contents.includes(marker),
@@ -113,7 +121,7 @@ for (const file of htmlFiles) {
   }
 
   for (const reference of anchorReferences(contents)) {
-    assertLocalAnchorExists(file, reference, fileSet);
+    assertLocalLinkExists(file, reference, fileSet, idsByPage);
   }
 }
 
@@ -129,7 +137,7 @@ assert(
 );
 
 console.log(
-  `Verified ${files.length} static files, ${requiredPages.length} pages, Pagefind search, ${
+  `Verified ${files.length} static files, ${requiredPages.length} pages, local links and fragments, Pagefind search, ${
     configuredBasePath || 'root'
   } routing, and the public-only boundary.`,
 );
@@ -157,8 +165,13 @@ function anchorReferences(contents) {
   return values;
 }
 
-function assertLocalAnchorExists(sourceFile, reference, fileSet) {
-  if (!reference || reference.startsWith('#')) return;
+function fragmentIds(contents) {
+  const pattern = /<[a-z][^>]*?\sid=(['"])(.*?)\1/gi;
+  return new Set(Array.from(contents.matchAll(pattern), (match) => match[2]));
+}
+
+function assertLocalLinkExists(sourceFile, reference, fileSet, idsByPage) {
+  if (!reference) return;
 
   const sourceRoute = routeForHtmlFile(sourceFile);
   const sourceUrl = new URL(
@@ -190,9 +203,21 @@ function assertLocalAnchorExists(sourceFile, reference, fileSet) {
     ? [relativePath, `${relativePath}.html`, `${relativePath}/index.html`]
     : ['index.html'];
 
+  const destination = candidates.find((candidate) => fileSet.has(candidate));
+  assert(destination, `${sourceFile} contains a broken local link ${reference}`);
+
+  const ids = idsByPage.get(destination);
+  if (!ids || !target.hash) return;
+
+  let fragment;
+  try {
+    fragment = decodeURIComponent(target.hash.slice(1));
+  } catch {
+    throw new Error(`${sourceFile} contains an invalid link fragment: ${reference}`);
+  }
   assert(
-    candidates.some((candidate) => fileSet.has(candidate)),
-    `${sourceFile} contains a broken local link ${reference}`,
+    ids.has(fragment) || fragment.toLowerCase() === 'top',
+    `${sourceFile} contains a broken local link fragment ${reference} in ${destination}`,
   );
 }
 

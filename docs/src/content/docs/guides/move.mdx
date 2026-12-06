@@ -9,8 +9,8 @@ including its worktree and supported Codex conversation.
 First, make sure the project is registered on the destination home.
 Check with `coco --home homelab repo list`. If the checkout already exists
 there, register its path with `coco --home homelab repo add /srv/projects/app`.
-Otherwise, [clone it from your Git server](../homes/#clone-a-repository-on-a-home)
-or [import a local checkout](../homes/#copy-a-local-checkout-to-a-home).
+Otherwise, [clone it from your Git server](../home-repositories/#clone-a-repository-on-a-home)
+or [import a local checkout](../home-repositories/#copy-a-local-checkout-to-a-home).
 CoCo creates a new worktree in that repository. You can reuse the same
 repository and Move route for more workspaces.
 
@@ -39,7 +39,7 @@ without opening it or sending a message first. This requires that execution
 has never been started. Workspaces with custom MCP bindings or resource limits
 are not eligible for that first-use move. If the workspace has run, move it
 while its conversation is idle and its executor can be verified, either on its
-home with systemd or on a reachable [worker](../homes/#set-up-a-worker).
+home with systemd or on a reachable [worker](../workers/#set-up-a-worker).
 Conversations forked from another thread are not supported. Close any attached
 Codex windows and stop editing the worktree before moving. Run
 `coco --home local move` from the source repository's main checkout so your

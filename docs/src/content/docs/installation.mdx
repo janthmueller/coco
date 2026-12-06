@@ -13,7 +13,8 @@ You need Git and a configured `codex` command on your `PATH`.
 
 ## Install with Cargo
 
-With Rust 1.98.1 or newer, install the published package:
+You need Rust 1.98.1 or newer, a C compiler, and a linker. On macOS, install
+the Command Line Tools. Then install the published package:
 
 ```bash
 cargo install --locked codex-coordinator
@@ -24,10 +25,14 @@ The package installs `coco`, `cocod`, and `coco-mcp`, normally into
 
 ## Use release binaries
 
-Download an archive for your platform from
-[GitHub Releases](https://github.com/janthmueller/coco/releases). Extract it
-and place `coco`, `cocod`, and `coco-mcp` in a directory on your `PATH`.
-Each archive has a matching SHA-256 checksum file.
+[GitHub Releases](https://github.com/janthmueller/coco/releases) has archives
+for Linux x86_64 (built on Ubuntu 22.04) and macOS arm64 (Apple silicon).
+On NixOS, use the [Nix installation](#install-with-nix) instead of the
+generic Linux archive.
+
+Extract the archive for your platform and place `coco`, `cocod`, and
+`coco-mcp` in a directory on your `PATH`. Each archive has a matching
+SHA-256 checksum file.
 
 ## Install with Nix
 
@@ -39,9 +44,9 @@ nix profile add github:janthmueller/coco
 
 This provides the same three commands and supplies the build toolchain.
 
-## Install a development version
+## Install from source
 
-For the latest development version directly from Git:
+To build the current public version directly from Git:
 
 ```bash
 cargo install --locked --git https://github.com/janthmueller/coco codex-coordinator
