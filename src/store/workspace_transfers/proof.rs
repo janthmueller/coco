@@ -98,6 +98,7 @@ impl Store {
                     workspace: Uuid::new_v4().to_string(),
                 },
                 target_repository: None,
+                codex_version: Default::default(),
             },
             Side::Source,
         )?;

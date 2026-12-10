@@ -149,6 +149,43 @@ fn worker_rejects_the_wrong_checkout_or_an_unconfirmed_share() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn mixed_codex_versions_do_not_dispatch_and_the_same_plan_can_be_retried() -> Result<()> {
+    let mut fixture = Fixture::new()?;
+    let attempt = fixture.attempt();
+    let reserve = fixture.reserve(&attempt, "ab")?;
+    let start = json!({"type":"start","attempt":attempt});
+
+    // An old Home reserved before the upgrade, but never dispatched Start.
+    assert_eq!(fixture.ok(&reserve)?["phase"], "reserved");
+    fixture.codex_version = Some("0.175.0");
+    let result = fixture.raw(&reserve, false, fixture.worker)?;
+    assert_eq!(result["outcome"]["Err"], "codexVersionMismatch");
+
+    write_script(
+        &fixture.codex,
+        "test \"$*\" = --version; printf 'codex-cli 0.175.0\\n'",
+    )?;
+    fixture.codex_version = None;
+    let result = fixture.raw(&reserve, false, fixture.worker)?;
+    assert_eq!(result["outcome"]["Err"], "codexVersionMismatch");
+    assert!(!fixture.root.path().join("submissions").exists());
+
+    fixture.codex_version = Some("0.175.0");
+    assert_eq!(fixture.ok(&reserve)?["phase"], "reserved");
+    if Path::new("/sys/fs/cgroup/cgroup.controllers").is_file() {
+        assert_eq!(fixture.ok(&start)?["phase"], "reserved");
+        fixture.codex_version = None;
+        let result = fixture.raw(&start, false, fixture.worker)?;
+        assert_eq!(result["outcome"]["Err"], "bindingRejected");
+        assert_eq!(
+            fs::read_to_string(fixture.root.path().join("submissions"))?,
+            "submit\n"
+        );
+    }
+    Ok(())
+}
+
 struct Fixture {
     root: tempfile::TempDir,
     state: PathBuf,
@@ -156,6 +193,7 @@ struct Fixture {
     repo: PathBuf,
     worker: Uuid,
     codex: PathBuf,
+    codex_version: Option<&'static str>,
 }
 
 impl Fixture {
@@ -191,6 +229,7 @@ impl Fixture {
             repo,
             worker: Uuid::nil(),
             codex,
+            codex_version: None,
         };
         let output = fixture
             .command(false)
@@ -307,7 +346,15 @@ impl Fixture {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
-        let request = json!({"id":id,"worker":worker,"version":1,"action":action});
+        let mut request = json!({"id":id,"worker":worker,"version":1,"action":action});
+        if let Some(version) = self.codex_version
+            && matches!(
+                action["type"].as_str(),
+                Some("reserve" | "start" | "inspect")
+            )
+        {
+            request["codexVersion"] = json!(version);
+        }
         child
             .stdin
             .take()

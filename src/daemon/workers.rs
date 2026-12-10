@@ -169,7 +169,11 @@ impl WorkerCatalog {
         .collect()
     }
 
-    pub(super) async fn diagnose(&self, name: &str) -> Result<WorkerDoctorResult, LookupError> {
+    pub(super) async fn diagnose(
+        &self,
+        name: &str,
+        home_version: Option<&str>,
+    ) -> Result<WorkerDoctorResult, LookupError> {
         if name == "local" {
             return Err(LookupError::Local);
         }
@@ -182,7 +186,7 @@ impl WorkerCatalog {
             .diagnostic_slot
             .try_acquire()
             .map_err(|_| LookupError::Busy)?;
-        let mut checks = probe::check(&worker.ssh).await;
+        let mut checks = probe::check(&worker.ssh, home_version).await;
         if let Some(installation) = worker.installation_id {
             let pinned = matches!(
                 link::request(&worker.ssh, installation, Action::Hello).await,

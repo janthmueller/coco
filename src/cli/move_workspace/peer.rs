@@ -18,7 +18,7 @@ use uuid::Uuid;
 use super::{Handed, Handoff, local};
 use crate::cli::transfer_wire as wire;
 use crate::domain::workspace_transfer::{
-    PeerHello, SignedCancellation, SignedHandoff, TransferRepository,
+    MoveCodexVersion, PeerHello, SignedCancellation, SignedHandoff, TransferRepository,
 };
 use crate::paths::CocoPaths;
 use crate::protocol::{
@@ -89,6 +89,7 @@ pub(super) struct Peer<'a> {
     source: Uuid,
     check_only: bool,
     pub(super) id: Uuid,
+    pub(super) codex_version: MoveCodexVersion,
     pub(super) repository: Option<TransferRepository>,
 }
 
@@ -102,7 +103,7 @@ impl<'a> Peer<'a> {
         check_only: bool,
     ) -> Result<Self> {
         let nonce = Uuid::new_v4();
-        let id = timeout(HELLO_DEADLINE, async {
+        let (id, codex_version) = timeout(HELLO_DEADLINE, async {
             let mut shell = Session::start(
                 alias,
                 &Request::Hello {
@@ -113,17 +114,18 @@ impl<'a> Peer<'a> {
             )
             .await?;
             shell.input.take();
-            let id = authenticate(
+            let identity = authenticate(
                 client,
                 shell.read().await?,
                 nonce,
                 source,
                 expected,
                 repository.as_ref(),
+                false,
             )
             .await?;
             shell.finish().await?;
-            Ok::<_, anyhow::Error>(id)
+            Ok::<_, anyhow::Error>(identity)
         })
         .await
         .context("the transfer SSH peer did not respond")??;
@@ -133,6 +135,7 @@ impl<'a> Peer<'a> {
             source,
             check_only,
             id,
+            codex_version,
             repository,
         })
     }
@@ -164,6 +167,7 @@ impl<'a> Peer<'a> {
             .join("workspace-transfers")
             .join(format!("{}.source", transfer.simple()));
         let (source, target) = (self.source, self.id);
+        let version = self.codex_version;
         let repository = self.repository.clone();
         let bytes = tokio::task::spawn_blocking(move || {
             let mut expected = [0; 32];
@@ -174,6 +178,7 @@ impl<'a> Peer<'a> {
                 id.id == transfer
                     && id.source.coordinator == source
                     && id.target.coordinator == target
+                    && id.codex_version == version
                     && id.target_repository == repository,
                 "sealed copy does not belong to this source and destination"
             );
@@ -199,6 +204,7 @@ impl<'a> Peer<'a> {
                 Reply::Ready { receipt }
                     if receipt.proof.identity.id == transfer
                         && receipt.proof.identity.target.coordinator == target
+                        && receipt.proof.identity.codex_version == version
                         && receipt.proof.identity.target_repository == self.repository =>
                 {
                     Ok(receipt)
@@ -214,45 +220,31 @@ impl<'a> Peer<'a> {
         let proof = grant.proof.clone();
         ensure!(
             grant.proof.identity.target.coordinator == self.id
+                && grant.proof.identity.codex_version == self.codex_version
                 && grant.proof.identity.target_repository == self.repository,
             "release belongs to another destination"
         );
-        let reply = self.control(Control::Activate { grant }).await?;
+        let reply = self
+            .exchange(
+                Operation::Control {
+                    action: Control::Activate { grant },
+                },
+                DEADLINE,
+            )
+            .await
+            .context("the remote transfer outcome is unconfirmed")?;
         match reply {
             Reply::Active { receipt } if receipt.proof == proof => Ok(receipt),
             _ => bail!("destination activation was not confirmed"),
         }
     }
 
-    pub(super) async fn cancel(&self, receipt: SignedCancellation) -> Result<()> {
-        ensure!(
-            receipt.proof.identity.target.coordinator == self.id
-                && receipt.proof.identity.target_repository == self.repository,
-            "cancellation belongs to another destination"
-        );
-        let reply = self.control(Control::Cancel { receipt }).await?;
-        ensure!(
-            matches!(reply, Reply::Cancelled),
-            "destination cancellation was not confirmed"
-        );
-        Ok(())
-    }
-
-    async fn control(&self, action: Control) -> Result<Reply> {
-        self.exchange(Operation::Control { action }, DEADLINE)
-            .await
-            .context("the remote transfer outcome is unconfirmed")
-    }
-
     async fn exchange(&self, operation: Operation, deadline: Duration) -> Result<Reply> {
         timeout(deadline, async {
-            let mut shell = self.authenticated_session().await?;
-            let mut input = shell.input.take().context("missing SSH control channel")?;
-            wire::write(&mut input, &operation).await?;
-            drop(input);
-            let reply = shell.read().await?;
-            shell.finish().await?;
-            Ok(reply)
+            self.authenticated_session()
+                .await?
+                .exchange(operation)
+                .await
         })
         .await
         .context("timed out waiting for the transfer SSH peer")?
@@ -261,32 +253,52 @@ impl<'a> Peer<'a> {
     async fn authenticated_session(&self) -> Result<Session> {
         // A previous connection verified availability, not this session's
         // endpoint. Send neither snapshot details nor signed receipts yet.
-        let nonce = Uuid::new_v4();
-        let hello = PeerHello {
-            nonce,
-            source: self.source,
-            target: self.id,
-            repository: self.repository.clone(),
-        };
-        let mut shell = Session::start(
-            &self.alias,
-            &Request::Open {
-                hello,
-                check_only: self.check_only,
-            },
-        )
-        .await?;
-        authenticate(
+        Session::open(
             self.client,
-            shell.read().await?,
-            nonce,
-            self.source,
-            Some(self.id),
-            self.repository.as_ref(),
+            &self.alias,
+            &PeerHello {
+                nonce: Uuid::new_v4(),
+                source: self.source,
+                target: self.id,
+                repository: self.repository.clone(),
+                codex_version: self.codex_version,
+                cancellation_only: false,
+            },
+            self.check_only,
         )
-        .await?;
-        Ok(shell)
+        .await
     }
+}
+
+pub(super) async fn cancel(
+    client: &RpcClient,
+    alias: &str,
+    receipt: SignedCancellation,
+) -> Result<()> {
+    let identity = &receipt.proof.identity;
+    let hello = PeerHello {
+        nonce: Uuid::new_v4(),
+        source: identity.source.coordinator,
+        target: identity.target.coordinator,
+        repository: identity.target_repository.clone(),
+        codex_version: Default::default(),
+        cancellation_only: true,
+    };
+    let reply = timeout(DEADLINE, async {
+        Session::open(client, alias, &hello, false)
+            .await?
+            .exchange(Operation::Control {
+                action: Control::Cancel { receipt },
+            })
+            .await
+    })
+    .await
+    .context("timed out waiting for the target to acknowledge cancellation")??;
+    ensure!(
+        matches!(reply, Reply::Cancelled),
+        "destination cancellation was not confirmed"
+    );
+    Ok(())
 }
 
 async fn authenticate(
@@ -296,16 +308,19 @@ async fn authenticate(
     source: Uuid,
     target: Option<Uuid>,
     repository: Option<&TransferRepository>,
-) -> Result<Uuid> {
+    cancellation_only: bool,
+) -> Result<(Uuid, MoveCodexVersion)> {
     let Reply::Hello { hello } = reply else {
         bail!("destination did not identify itself");
     };
     let actual = hello.proof.target;
+    let version = hello.proof.codex_version;
     ensure!(
         hello.proof.nonce == nonce
             && hello.proof.source == source
             && target.is_none_or(|id| id == actual)
-            && hello.proof.repository.as_ref() == repository,
+            && hello.proof.repository.as_ref() == repository
+            && hello.proof.cancellation_only == cancellation_only,
         "transfer SSH peer identity does not match this connection"
     );
     ensure!(
@@ -315,7 +330,7 @@ async fn authenticate(
         ),
         "destination signing key was not verified"
     );
-    Ok(actual)
+    Ok((actual, version))
 }
 
 struct Session {
@@ -325,6 +340,46 @@ struct Session {
 }
 
 impl Session {
+    async fn open(
+        client: &RpcClient,
+        alias: &str,
+        hello: &PeerHello,
+        check_only: bool,
+    ) -> Result<Self> {
+        let mut shell = Self::start(
+            alias,
+            &Request::Open {
+                hello: hello.clone(),
+                check_only,
+            },
+        )
+        .await?;
+        let (_, version) = authenticate(
+            client,
+            shell.read().await?,
+            hello.nonce,
+            hello.source,
+            Some(hello.target),
+            hello.repository.as_ref(),
+            hello.cancellation_only,
+        )
+        .await?;
+        ensure!(
+            hello.cancellation_only || version == hello.codex_version,
+            "the destination's Codex version changed during Move"
+        );
+        Ok(shell)
+    }
+
+    async fn exchange(mut self, operation: Operation) -> Result<Reply> {
+        let mut input = self.input.take().context("missing SSH control channel")?;
+        wire::write(&mut input, &operation).await?;
+        drop(input);
+        let reply = self.read().await?;
+        self.finish().await?;
+        Ok(reply)
+    }
+
     async fn start(alias: &str, request: &Request) -> Result<Self> {
         let mut child = crate::ssh::command(alias, SSH_COMMAND)
             .stdin(Stdio::piped())
@@ -430,6 +485,7 @@ impl Receiver<'_> {
                         nonce,
                         expected_target: None,
                         check_only,
+                        cancellation_only: false,
                     },
                     repository.as_ref(),
                 )
@@ -446,14 +502,21 @@ impl Receiver<'_> {
                             nonce: hello.nonce,
                             expected_target: Some(hello.target),
                             check_only,
+                            cancellation_only: hello.cancellation_only,
                         },
                         hello.repository.as_ref(),
                     )
                     .await?;
+                ensure!(
+                    matches!(&reply, Reply::Hello { hello: reply }
+                        if reply.proof.cancellation_only == hello.cancellation_only
+                            && (hello.cancellation_only || reply.proof.codex_version == hello.codex_version)),
+                    "the destination's Move session mode or Codex version changed"
+                );
                 wire::write(output, &reply).await?;
                 let operation = wire::read(input).await?;
                 ensure!(
-                    check_only == matches!(&operation, Operation::Check { .. }),
+                    operation_allowed(check_only, hello.cancellation_only, &operation),
                     "SSH transfer operation does not match the selected mode"
                 );
                 self.operation(input, operation, hello.repository.as_ref())
@@ -526,6 +589,19 @@ impl Receiver<'_> {
         self.request(Action::Prepare { request, upload_id }, repository)
             .await
     }
+}
+
+fn operation_allowed(check_only: bool, cancellation_only: bool, operation: &Operation) -> bool {
+    if cancellation_only {
+        return !check_only
+            && matches!(
+                operation,
+                Operation::Control {
+                    action: Control::Cancel { .. }
+                }
+            );
+    }
+    check_only == matches!(operation, Operation::Check { .. })
 }
 
 fn lock_upload(directory: &Path) -> Result<std::fs::File> {

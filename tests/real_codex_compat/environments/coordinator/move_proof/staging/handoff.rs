@@ -13,9 +13,10 @@ const HANDOFF: &str = "workspace.transfer.handoff";
 const MAPPED: &str = "mapped-copy";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "explicit local handoff proof; uses Linux user systemd and Codex 0.171.0 against a scripted provider"]
+#[ignore = "explicit local handoff proof; uses Linux user systemd and Codex 0.171.0 or 0.175.0 against a scripted provider"]
 async fn releases_the_exact_source_and_activates_only_the_signed_mapping() -> Result<()> {
-    if env::var("COCO_RUN_LOCAL_HANDOFF_PROOF").as_deref() != Ok("1") || !selected_contract()? {
+    if env::var("COCO_RUN_LOCAL_HANDOFF_PROOF").as_deref() != Ok("1") || !selected_move_contract()?
+    {
         return Ok(());
     }
     let fixture = MoveFixture::new().await?;

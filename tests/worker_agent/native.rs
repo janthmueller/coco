@@ -5,19 +5,31 @@ use std::time::{Duration, Instant};
 use super::*;
 
 #[test]
-#[ignore = "requires isolated user systemd and an explicitly selected Codex 0.171.0 executable; no model"]
+#[ignore = "requires isolated user systemd and an explicitly selected Codex 0.171.0 or 0.175.0 executable; no model"]
 fn native_worker_is_reconciled_after_link_loss_and_stopped() -> Result<()> {
     if std::env::var("COCO_RUN_WORKER_AGENT_PROOF").as_deref() != Ok("1") {
         return Ok(());
     }
     let native = std::env::var_os("COCO_REAL_CODEX_BINARY")
         .context("select an exact local Codex fixture")?;
-    let fixture = Fixture::with_native(Some(PathBuf::from(native)))?;
+    let mut fixture = Fixture::with_native(Some(PathBuf::from(native)))?;
+    let version = match std::env::var("COCO_REAL_CODEX_VERSION").as_deref() {
+        Err(_) | Ok("0.171.0") => "0.171.0",
+        Ok("0.175.0") => "0.175.0",
+        Ok(_) => anyhow::bail!("select Codex 0.171.0 or 0.175.0"),
+    };
+    let output = Command::new(&fixture.codex).arg("--version").output()?;
+    ensure!(
+        output.status.success()
+            && String::from_utf8_lossy(&output.stdout).trim() == format!("codex-cli {version}"),
+        "wrong native worker executable"
+    );
+    fixture.codex_version = (version == "0.175.0").then_some(version);
     let attempt = fixture.attempt();
     let reserve = fixture.reserve(&attempt, "ab")?;
     ensure!(fixture.ok(&reserve)?["phase"] == "reserved");
     let stop = json!({"type":"stop","attempt":attempt});
-    let result = exercise(&fixture, &attempt, &stop);
+    let result = exercise(&mut fixture, &attempt, &stop);
     // The control stop only addresses this fixture's exact persisted attempt.
     let cleanup = fixture.ok(&stop);
     ensure!(
@@ -27,11 +39,20 @@ fn native_worker_is_reconciled_after_link_loss_and_stopped() -> Result<()> {
     result
 }
 
-fn exercise(fixture: &Fixture, attempt: &Value, stop: &Value) -> Result<()> {
+fn exercise(fixture: &mut Fixture, attempt: &Value, stop: &Value) -> Result<()> {
     let start = json!({"type":"start","attempt":attempt});
     fixture.lose(&start)?;
     let inspect = json!({"type":"inspect","attempt":attempt});
     let port = wait_port(fixture, &inspect)?;
+
+    // Simulate a Home update or rollback after losing the original Start
+    // reply. A mismatched Home must not learn a ready endpoint to attach to.
+    let version = fixture.codex_version;
+    fixture.codex_version = version.is_none().then_some("0.175.0");
+    let wrong = fixture.raw(&inspect, false, fixture.worker);
+    fixture.codex_version = version;
+    ensure!(wrong?["outcome"]["Err"] == "codexVersionMismatch");
+    ensure!(fixture.ok(&inspect)?["port"] == json!(port));
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let mut connection = TcpStream::connect_timeout(&address, Duration::from_secs(1))?;
     connection.set_read_timeout(Some(Duration::from_secs(1)))?;

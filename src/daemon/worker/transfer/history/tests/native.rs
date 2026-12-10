@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
-use super::super::super::{NATIVE_VERSION, request};
+use super::super::super::{MoveCodexVersion, request};
 use super::super::read_seal;
 use crate::codex::{CodexClient, CodexClientOptions};
 
@@ -16,11 +16,14 @@ const TURNS: usize = 300;
 const STAMP: &str = "2026-01-05T12:00:00Z";
 
 #[tokio::test]
-#[ignore = "requires isolated Codex 0.171.0 via COCO_MOVE_TEST_CODEX_BINARY; no model"]
+#[ignore = "requires isolated Codex 0.171.0 or 0.175.0 via COCO_MOVE_TEST_CODEX_BINARY; no model"]
 async fn many_short_native_turns_match_the_old_full_projection() -> Result<()> {
     let binary = PathBuf::from(
         std::env::var_os("COCO_MOVE_TEST_CODEX_BINARY").context("select the pinned fixture")?,
     );
+    let version =
+        std::env::var("COCO_MOVE_TEST_CODEX_VERSION").unwrap_or_else(|_| "0.171.0".into());
+    ensure!(MoveCodexVersion::from_server(Some(&version)).is_some());
     ensure!(binary.is_absolute());
     let scratch = tempfile::tempdir()?;
     let root = scratch.path().canonicalize()?;
@@ -50,7 +53,7 @@ async fn many_short_native_turns_match_the_old_full_projection() -> Result<()> {
     .await??;
     let drain = tokio::spawn(async move { while events.recv().await.is_some() {} });
     let verified = async {
-        ensure!(client.server_version() == Some(NATIVE_VERSION));
+        ensure!(client.server_version() == Some(version.as_str()));
         // The old single reply fit the ordinary transport; do not allow
         // paging to make this valid history unmovable.
         let mut reference = request(
@@ -89,7 +92,7 @@ fn write_rollout(home: &Path, cwd: &Path, id: &str) -> Result<u64> {
         "session_meta",
         json!({
             "id": id, "session_id": id, "cwd": cwd, "timestamp": STAMP,
-            "originator": "codex", "cli_version": NATIVE_VERSION, "source": "cli",
+            "originator": "codex", "cli_version": "0.171.0", "source": "cli",
             "model_provider": "openai", "history_mode": "legacy",
         }),
     )?;

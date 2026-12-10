@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::daemon::worker_agent::SSH_REQUEST;
 use crate::daemon::worker_agent::contract::{
-    Action, MAX_FRAME, Rejection, Reply, Request, Response, VERSION,
+    Action, CodexVersion, MAX_FRAME, Rejection, Reply, Request, Response, VERSION,
 };
 
 const DEADLINE: Duration = Duration::from_secs(15);
@@ -26,6 +26,15 @@ pub(super) enum Error {
 }
 
 pub(super) async fn request(alias: &str, worker: Uuid, action: Action) -> Result<Response, Error> {
+    request_version(alias, worker, action, CodexVersion::default()).await
+}
+
+pub(super) async fn request_version(
+    alias: &str,
+    worker: Uuid,
+    action: Action,
+    codex_version: CodexVersion,
+) -> Result<Response, Error> {
     let deadline = match &action {
         Action::Hello => Duration::from_secs(3),
         Action::DiagnosePaths { .. } => Duration::from_secs(5),
@@ -37,6 +46,7 @@ pub(super) async fn request(alias: &str, worker: Uuid, action: Action) -> Result
         version: VERSION,
         id: Uuid::new_v4(),
         worker,
+        codex_version,
         action,
     };
     let mut command = super::probe::ssh_command(alias, SSH_REQUEST);

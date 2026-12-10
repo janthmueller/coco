@@ -810,8 +810,16 @@ impl WorkerRuntime for CodexWorker {
             .await
     }
 
-    fn supports_transfer_probe(&self) -> bool {
-        self.supports_native_transfer_probe()
+    fn transfer_version(&self) -> Option<crate::domain::workspace_transfer::MoveCodexVersion> {
+        crate::domain::workspace_transfer::MoveCodexVersion::from_server(
+            self.client.server_version(),
+        )
+    }
+
+    async fn transfer_probe_version(
+        &self,
+    ) -> Result<crate::domain::workspace_transfer::MoveCodexVersion, WorkerError> {
+        self.checked_native_transfer_probe_version().await
     }
 
     async fn probe_transfer_history(

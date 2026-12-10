@@ -12,7 +12,8 @@ use crate::domain::transfer_stop::{
     ScopeObservation, SourceStop, StopBoundary, TransferStopIntent,
 };
 use crate::domain::workspace_transfer::{
-    ArchivedConversation, SourceTransferPhase, TransferDestination, TransferHistory,
+    ArchivedConversation, MoveCodexVersion, SourceTransferPhase, TransferDestination,
+    TransferHistory,
 };
 use crate::domain::{CodexThreadStatus, ContextMode, Workspace};
 use crate::git::TransferGitState;
@@ -43,6 +44,19 @@ impl Coordinator {
             gate: Arc::new(Mutex::new(())),
         });
         self
+    }
+
+    pub(super) fn require_move_version(
+        &self,
+        expected: MoveCodexVersion,
+    ) -> Result<(), CoordinatorError> {
+        if self.worker.transfer_version() != Some(expected) {
+            return Err(CoordinatorError::InvalidParams(format!(
+                "Move requires the same verified Codex release on both homes: use Codex {} for this move",
+                expected.release()
+            )));
+        }
+        Ok(())
     }
 
     pub(crate) async fn transfer_source(
@@ -171,6 +185,7 @@ impl Coordinator {
         destination: TransferDestination,
         directory: &Path,
     ) -> Result<Outcome, CoordinatorError> {
+        self.require_move_version(destination.codex_version)?;
         if let Some(reserved) =
             self.store
                 .has_source_reservation(transfer, &workspace.id, &destination)?
@@ -349,6 +364,7 @@ impl Coordinator {
         };
         self.require_observed_source_stop(&intent).await?;
         let (identity, digest) = self.store.source_seal_inputs(&intent)?;
+        self.require_move_version(identity.codex_version)?;
         if let Some(digest) = digest {
             let directory = directory.to_owned();
             blocking(move || snapshot::verify(&directory, transfer, digest)).await?;

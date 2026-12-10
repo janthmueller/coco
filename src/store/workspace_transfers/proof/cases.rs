@@ -30,6 +30,7 @@ impl Pair {
                 source,
                 target,
                 target_repository: None,
+                codex_version: Default::default(),
             },
         }
     }
@@ -139,6 +140,7 @@ fn lost_release_and_activation_replies_replay_the_exact_handoff() {
         source: intent.target.clone(),
         target: intent.source.clone(),
         target_repository: None,
+        codex_version: intent.codex_version,
     };
     target.claim_transfer(&next, Side::Source).unwrap();
     target.activate_target(&receipt).unwrap(); // old replay must not unlock a new move

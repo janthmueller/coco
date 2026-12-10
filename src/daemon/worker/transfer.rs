@@ -11,7 +11,7 @@ use super::{
 };
 use crate::codex::CodexClient;
 use crate::domain::workspace_transfer::{
-    MAX_MOVE_ROLLOUT_BYTES, NativeHistorySeal, TransferHistory,
+    MAX_MOVE_ROLLOUT_BYTES, MoveCodexVersion, NativeHistorySeal, TransferHistory,
 };
 
 mod adoption;
@@ -19,8 +19,6 @@ mod history;
 pub(super) mod target;
 #[cfg(test)]
 mod tests;
-
-const NATIVE_VERSION: &str = "0.171.0";
 
 impl CodexWorker {
     pub(super) async fn inspect_transfer_history_size(
@@ -76,8 +74,10 @@ impl CodexWorker {
         thread: &str,
         cwd: &Path,
     ) -> Result<ThreadReadWire, WorkerError> {
-        if self.client.server_version() != Some(NATIVE_VERSION) {
-            return Err(blocked("source history requires verified Codex 0.171.0"));
+        if MoveCodexVersion::from_server(self.client.server_version()).is_none() {
+            return Err(blocked(
+                "source history requires a verified Codex Move release",
+            ));
         }
         let response = self
             .client

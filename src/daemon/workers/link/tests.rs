@@ -5,8 +5,48 @@ fn frame() -> Request {
         version: VERSION,
         id: Uuid::new_v4(),
         worker: Uuid::new_v4(),
+        codex_version: CodexVersion::default(),
         action: Action::Hello,
     }
+}
+
+#[test]
+fn only_the_new_release_extends_the_strict_legacy_frame() {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct LegacyRequest {
+        version: u16,
+        id: Uuid,
+        worker: Uuid,
+        action: Action,
+    }
+
+    let mut request = frame();
+    let old = serde_json::to_value(&request).unwrap();
+    let decoded: LegacyRequest = serde_json::from_value(old.clone()).unwrap();
+    assert_eq!(
+        (decoded.version, decoded.id, decoded.worker),
+        (request.version, request.id, request.worker)
+    );
+    assert!(matches!(decoded.action, Action::Hello));
+    assert_eq!(
+        serde_json::from_value::<Request>(old)
+            .unwrap()
+            .codex_version,
+        CodexVersion::V171
+    );
+    request.codex_version = CodexVersion::V175;
+    let mut new = serde_json::to_value(request).unwrap();
+    assert_eq!(new["codexVersion"], "0.175.0");
+    assert!(serde_json::from_value::<LegacyRequest>(new.clone()).is_err());
+    assert_eq!(
+        serde_json::from_value::<Request>(new.clone())
+            .unwrap()
+            .codex_version,
+        CodexVersion::V175
+    );
+    new["codexVersion"] = serde_json::json!("0.175.0-alpha.1");
+    assert!(serde_json::from_value::<Request>(new).is_err());
 }
 
 #[test]

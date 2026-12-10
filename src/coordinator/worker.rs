@@ -468,8 +468,16 @@ pub(crate) trait WorkerRuntime: Send + Sync + 'static {
         ))
     }
 
-    fn supports_transfer_probe(&self) -> bool {
-        false
+    fn transfer_version(&self) -> Option<crate::domain::workspace_transfer::MoveCodexVersion> {
+        None
+    }
+
+    async fn transfer_probe_version(
+        &self,
+    ) -> Result<crate::domain::workspace_transfer::MoveCodexVersion, WorkerError> {
+        Err(WorkerError::RuntimeStopBlocked(
+            "the destination's native Move verifier is unavailable",
+        ))
     }
 
     async fn probe_transfer_history(

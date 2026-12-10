@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 
 use uuid::Uuid;
 
-use super::contract::{Action, Attempt, CheckoutExpectation, LaunchSpec, Phase, SharedPaths};
+use super::contract::{
+    Action, Attempt, CheckoutExpectation, CodexVersion, LaunchSpec, Phase, SharedPaths,
+};
 use super::ledger::{FenceError, Ledger};
 use crate::diagnostics::CheckoutInspection;
 use crate::domain::runtime::{WorkspaceResourcePolicy, WorkspaceResourcePolicySnapshot};
@@ -102,6 +104,7 @@ impl Ledger {
                 auth_sha256: "ab".repeat(32),
                 witness: Uuid::nil(),
                 resource_policy: None,
+                codex_version: CodexVersion::default(),
             },
         )
     }
@@ -109,7 +112,7 @@ impl Ledger {
     fn reserve(&mut self, attempt: Attempt) -> Result<Phase, FenceError> {
         let phase = self.reserve_only(attempt)?;
         if phase == Phase::Reserved {
-            self.begin_start(attempt, None)?;
+            self.begin_start(attempt, CodexVersion::V171, None)?;
         }
         Ok(phase)
     }
@@ -183,10 +186,14 @@ fn worker_freezes_policy_for_one_dispatch_and_keeps_other_workspaces_unchanged()
     invalid.policy.tasks_max = Some(0);
     ledger.reserve_only(attempt).unwrap();
     assert!(matches!(
-        ledger.begin_start(attempt, Some(&invalid)),
+        ledger.begin_start(attempt, CodexVersion::V171, Some(&invalid)),
         Err(FenceError::WrongSpec)
     ));
-    assert!(ledger.begin_start(attempt, Some(&policy)).unwrap());
+    assert!(
+        ledger
+            .begin_start(attempt, CodexVersion::V171, Some(&policy))
+            .unwrap()
+    );
     ledger.reserve(other).unwrap();
     drop(ledger);
 
@@ -197,15 +204,57 @@ fn worker_freezes_policy_for_one_dispatch_and_keeps_other_workspaces_unchanged()
     );
     assert!(ledger.spec(other).unwrap().resource_policy.is_none());
     assert_eq!(ledger.reserve_only(attempt).unwrap(), Phase::Reserved);
-    assert!(!ledger.begin_start(attempt, Some(&policy)).unwrap());
+    assert!(
+        !ledger
+            .begin_start(attempt, CodexVersion::V171, Some(&policy))
+            .unwrap()
+    );
     assert!(matches!(
-        ledger.begin_start(attempt, None),
+        ledger.begin_start(attempt, CodexVersion::V171, None),
         Err(FenceError::WrongSpec)
     ));
     let mut changed = policy;
     changed.revision += 1;
     assert!(matches!(
-        ledger.begin_start(attempt, Some(&changed)),
+        ledger.begin_start(attempt, CodexVersion::V171, Some(&changed)),
+        Err(FenceError::WrongSpec)
+    ));
+}
+
+#[test]
+fn codex_version_is_frozen_at_dispatch_and_survives_reopen() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("executor.db");
+    let mut ledger = Ledger::provision(&path).unwrap();
+    let attempt = Attempt::first(ledger.worker());
+    ledger.reserve_only(attempt).unwrap();
+    let pre_upgrade = ledger.spec(attempt).unwrap();
+    assert_eq!(pre_upgrade.codex_version, CodexVersion::V171);
+    assert!(
+        serde_json::to_value(pre_upgrade)
+            .unwrap()
+            .get("codexVersion")
+            .is_none()
+    );
+    assert!(
+        ledger
+            .begin_start(attempt, CodexVersion::V175, None)
+            .unwrap()
+    );
+    drop(ledger);
+
+    let mut ledger = Ledger::open(&path, attempt.worker).unwrap();
+    let pinned = ledger.spec(attempt).unwrap();
+    assert_eq!(pinned.codex_version, CodexVersion::V175);
+    assert_eq!(ledger.reserve_only(attempt).unwrap(), Phase::Reserved);
+    assert!(ledger.spec(attempt).unwrap() == pinned);
+    assert!(
+        !ledger
+            .begin_start(attempt, CodexVersion::V175, None)
+            .unwrap()
+    );
+    assert!(matches!(
+        ledger.begin_start(attempt, CodexVersion::V171, None),
         Err(FenceError::WrongSpec)
     ));
 }

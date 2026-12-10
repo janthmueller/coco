@@ -41,6 +41,10 @@ impl DoctorContext {
         }
     }
 
+    pub(super) fn codex_version(&self) -> Option<&str> {
+        self.codex.server_version()
+    }
+
     pub(super) async fn report(&self, coordinator: &Coordinator) -> DoctorResult {
         let deadline = Instant::now() + REPORT_TIMEOUT;
         let mut checks = Vec::new();
@@ -69,7 +73,7 @@ impl DoctorContext {
                 pid: std::process::id(),
                 executable: self.executable.clone(),
                 codex_binary: self.codex_binary.clone(),
-                codex_version: self.codex.server_version().map(str::to_owned),
+                codex_version: self.codex_version().map(str::to_owned),
                 codex_home: self.paths.codex_home.clone(),
                 database_path: self.paths.database_path.clone(),
                 endpoint_path: self.paths.codex_endpoint_path.clone(),

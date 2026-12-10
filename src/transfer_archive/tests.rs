@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use super::*;
-use crate::domain::workspace_transfer::{NativeHistorySeal, Participant};
+use crate::domain::workspace_transfer::{MoveCodexVersion, NativeHistorySeal, Participant};
 
 #[test]
 fn move_and_repository_import_check_their_own_working_file_limits() {
@@ -46,6 +46,32 @@ fn rejects_truncation_conflicting_file_layouts_and_unexpected_bytes() {
 }
 
 #[test]
+fn archive_omits_the_legacy_release_but_pins_the_new_one() {
+    let mut header = history_header();
+    let wire = serde_json::to_value(&header).unwrap();
+    assert!(wire["identity"].get("codex_version").is_none());
+    let legacy = encode(FORMAT, &header, b"fixture", &[]);
+    assert_eq!(
+        Archive::parse(&legacy)
+            .unwrap()
+            .header
+            .identity
+            .codex_version,
+        MoveCodexVersion::V171
+    );
+    header.identity.codex_version = MoveCodexVersion::V175;
+    let current = encode(FORMAT, &header, b"fixture", &[]);
+    assert_eq!(
+        Archive::parse(&current).unwrap().header.identity,
+        header.identity
+    );
+    assert_ne!(legacy, current);
+    let mut wire = serde_json::to_value(&header).unwrap();
+    wire["identity"]["codex_version"] = serde_json::json!("0.176.0");
+    assert!(serde_json::from_value::<Header>(wire).is_err());
+}
+
+#[test]
 fn prepared_archive_requires_an_explicit_source_worktree_and_no_native_data() {
     let mut header = history_header();
     assert!(Archive::parse(&encode(FORMAT, &header, b"", &[])).is_err());
@@ -85,6 +111,7 @@ fn history_header() -> Header {
             source: participant(),
             target: participant(),
             target_repository: None,
+            codex_version: Default::default(),
         },
         stop_id: Uuid::new_v4(),
         head: "1".repeat(40),

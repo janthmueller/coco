@@ -32,8 +32,9 @@ Git branch is kept.
 
 ## Set up the two hosts
 
-This is an opt-in preview for trusted Linux hosts with OpenSSH and Codex
-0.171.0. Use the same CoCo version on both homes and any source worker.
+This is an opt-in preview for trusted Linux hosts with OpenSSH. Use the same
+CoCo build and Codex release (**0.175.0** or **0.171.0**) on both homes and
+any source worker.
 After creating a workspace with the default profile and model, you can move it
 without opening it or sending a message first. This requires that execution
 has never been started. Workspaces with custom MCP bindings or resource limits
@@ -210,8 +211,9 @@ pending, the source cannot accept new work. If the connection breaks, use
 `coco --home SOURCE status WORKSPACE` to find the transfer ID (`SOURCE` is
 `local` on the source machine). Repeat the same move with `--transfer-id ID`
 and your original source and destination, even if you think everything
-reached the destination. Omit `--to-repo`; CoCo uses the saved checkout and
-does not let a retry select a different one.
+reached the destination. Keep the Codex release the move started with. Omit
+`--to-repo`; CoCo uses the saved checkout and does not let a retry select a
+different one.
 
 On another client, use `--home SOURCE` on the retry, even if you picked the
 workspace without `--home` initially. Use the source home CoCo printed and
@@ -246,6 +248,7 @@ stop check.
 Before the source releases ownership, use the same ID with `--cancel`.
 If CoCo hasn't recorded a stop request, you can cancel without stopping the
 executor. If it has, CoCo must confirm the stop before reopening the source.
-If the destination is offline, repeat the cancellation later to free its
-provisional workspace. After release, resume the move instead.
+You can still cancel if the homes now use different Codex releases. If the
+destination is offline, repeat the cancellation later to free its provisional
+workspace. After release, resume the move instead.
 Cancellation does not remove files from either host.

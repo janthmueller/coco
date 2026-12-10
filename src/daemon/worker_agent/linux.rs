@@ -20,10 +20,10 @@ use crate::diagnostics::{capture_command, parse_version};
 use crate::domain::runtime::WorkspaceResourcePolicySnapshot;
 use crate::paths::resolve_executable;
 
-use super::NATIVE_VERSION;
 use super::contract::BridgeRequest;
 use super::contract::{
-    Action, Attempt, LaunchSpec, MAX_FRAME, Phase, Rejection, Reply, Request, Response, VERSION,
+    Action, Attempt, CodexVersion, LaunchSpec, MAX_FRAME, Phase, Rejection, Reply, Request,
+    Response, VERSION,
 };
 use super::ledger::{FenceError, Ledger};
 use super::state::{self, LEDGER, ROOT, prepare_codex_home, private, require_private_ledger};
@@ -152,7 +152,7 @@ async fn reply(root: &Path, path: &Path) -> Result<()> {
                 resources::observe_policy(path, request.worker, attempt).await
             }
             action => match open(path, request.worker) {
-                Ok(mut ledger) => dispatch(root, &mut ledger, action).await,
+                Ok(mut ledger) => dispatch(root, &mut ledger, action, request.codex_version).await,
                 Err(_) => Err(Rejection::WorkerUnavailable),
             },
         }
@@ -183,7 +183,12 @@ async fn diagnose_paths(
     })
 }
 
-async fn dispatch(root: &Path, ledger: &mut Ledger, action: Action) -> Result<Response, Rejection> {
+async fn dispatch(
+    root: &Path,
+    ledger: &mut Ledger,
+    action: Action,
+    codex_version: CodexVersion,
+) -> Result<Response, Rejection> {
     match action {
         Action::Hello => Ok(Response::ProvenWorker),
         Action::DiagnosePaths { .. }
@@ -201,12 +206,17 @@ async fn dispatch(root: &Path, ledger: &mut Ledger, action: Action) -> Result<Re
                 .map_err(|_| Rejection::BindingRejected)?;
             shared::verify_receipts(&spec.paths, spec.witness, ledger.worker())
                 .map_err(|_| Rejection::BindingRejected)?;
+            // Refuse a mixed installation before the Home records a
+            // possible Start. It can retry the same plan after an upgrade.
+            codex_binary(codex_version)
+                .await
+                .map_err(|_| Rejection::CodexVersionMismatch)?;
             ledger
                 .reserve_with_spec(attempt, &spec)
                 .map_err(reject_fence)?;
             inspect(ledger, attempt).await
         }
-        Action::Inspect { attempt } => inspect(ledger, attempt).await,
+        Action::Inspect { attempt } => inspect_execution(ledger, attempt, codex_version).await,
         Action::InspectStop { attempt } => inspect_stop(ledger, attempt).await,
         Action::Start {
             attempt,
@@ -215,10 +225,10 @@ async fn dispatch(root: &Path, ledger: &mut Ledger, action: Action) -> Result<Re
             // Every submitted attempt is one-shot, even if its reply is lost
             // or the supervisor was unreachable before a process admitted.
             if ledger
-                .begin_start(attempt, resource_policy.as_ref())
+                .begin_start(attempt, codex_version, resource_policy.as_ref())
                 .map_err(reject_fence)?
             {
-                submit(root, attempt, resource_policy.as_ref())
+                submit(root, attempt, codex_version, resource_policy.as_ref())
                     .await
                     .map_err(|_| Rejection::OperationUnconfirmed)?;
             }
@@ -278,6 +288,23 @@ async fn inspect(ledger: &Ledger, attempt: Attempt) -> Result<Response, Rejectio
     })
 }
 
+async fn inspect_execution(
+    ledger: &Ledger,
+    attempt: Attempt,
+    expected: CodexVersion,
+) -> Result<Response, Rejection> {
+    let response = inspect(ledger, attempt).await?;
+    // After losing a Start reply, the Home may be using a different Codex
+    // release. Compare to the live attempt's frozen version, not today's
+    // Worker executable. A version is not yet proven on a pending launch.
+    if matches!(response, Response::Runtime { port: Some(_), .. })
+        && ledger.spec(attempt).map_err(reject_fence)?.codex_version != expected
+    {
+        return Err(Rejection::CodexVersionMismatch);
+    }
+    Ok(response)
+}
+
 async fn inspect_stop(ledger: &Ledger, attempt: Attempt) -> Result<Response, Rejection> {
     let phase = ledger.state(attempt).map_err(reject_fence)?;
     if phase == Phase::Stopped {
@@ -304,7 +331,7 @@ async fn validate_spec(spec: &LaunchSpec) -> Result<()> {
     shared::validate(&spec.paths).await
 }
 
-async fn codex_binary() -> Result<PathBuf> {
+async fn codex_binary(expected: CodexVersion) -> Result<PathBuf> {
     let configured =
         env::var_os("COCO_CODEX_BINARY").map_or_else(|| PathBuf::from("codex"), PathBuf::from);
     let binary =
@@ -315,8 +342,9 @@ async fn codex_binary() -> Result<PathBuf> {
         .await
         .map_err(|_| anyhow::anyhow!("Codex version unavailable"))?;
     ensure!(
-        parse_version(&output, "codex-cli ").as_deref() == Some(NATIVE_VERSION),
-        "worker Codex version not verified"
+        parse_version(&output, "codex-cli ").as_deref() == Some(expected.release()),
+        "worker Codex does not match the required version {}",
+        expected.release()
     );
     Ok(binary)
 }
@@ -324,9 +352,10 @@ async fn codex_binary() -> Result<PathBuf> {
 async fn submit(
     root: &Path,
     attempt: Attempt,
+    codex_version: CodexVersion,
     policy: Option<&WorkspaceResourcePolicySnapshot>,
 ) -> Result<()> {
-    let binary = codex_binary().await?;
+    let binary = codex_binary(codex_version).await?;
     ensure!(
         Path::new("/sys/fs/cgroup/cgroup.controllers").is_file(),
         "cgroup v2 unavailable"
@@ -393,7 +422,7 @@ async fn launch(path: &Path) -> Result<()> {
         verify_configured_policy(&cgroup, &snapshot.policy)
             .context("workspace resource limits were not read back from the Worker cgroup")?;
     }
-    let binary = codex_binary().await?;
+    let binary = codex_binary(spec.codex_version).await?;
     ledger.admit_in_scope(attempt, &cgroup)?;
     let mut child = Command::new(binary)
         .env("CODEX_HOME", home)

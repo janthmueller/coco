@@ -5,17 +5,51 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use tokio::process::Command;
+use tokio::sync::Semaphore;
 
-use super::{NATIVE_VERSION, blocked, history::require_seal, request, validate_rollout};
+use super::{blocked, history::require_seal, request, validate_rollout};
 use crate::codex::{CodexClient, CodexClientOptions};
+use crate::coordinator::WorkerRuntime as _;
 use crate::daemon::worker::{CodexWorker, WorkerError};
-use crate::domain::workspace_transfer::ArchivedConversation;
+use crate::diagnostics::{capture_command, parse_version};
+use crate::domain::workspace_transfer::{ArchivedConversation, MoveCodexVersion};
 
 type Result<T> = std::result::Result<T, WorkerError>;
+static VERSION_PROBES: Semaphore = Semaphore::const_new(4);
 
 impl CodexWorker {
-    pub(in crate::daemon::worker) fn supports_native_transfer_probe(&self) -> bool {
-        self.client.server_version() == Some(NATIVE_VERSION) && self.transfer_probe_binary.is_some()
+    pub(in crate::daemon::worker) async fn checked_native_transfer_probe_version(
+        &self,
+    ) -> Result<MoveCodexVersion> {
+        let version = self
+            .transfer_version()
+            .ok_or_else(|| blocked("the destination requires verified Codex 0.171.0 or 0.175.0"))?;
+        let binary = self
+            .transfer_probe_binary
+            .as_ref()
+            .ok_or_else(|| blocked("the destination's native Move verifier is unavailable"))?;
+        let _slot = VERSION_PROBES
+            .try_acquire()
+            .map_err(|_| blocked("the destination's Move verifier checks are busy; retry"))?;
+        let home = tempfile::tempdir().map_err(WorkerError::runtime)?;
+        let mut command = Command::new(binary);
+        command
+            .env_clear()
+            .current_dir(home.path())
+            .env("HOME", home.path())
+            .env("TMPDIR", home.path())
+            .env("PATH", "")
+            .arg("--version");
+        let output = capture_command(command)
+            .await
+            .map_err(|_| blocked("could not read the destination's Move verifier version"))?;
+        if parse_version(&output, "codex-cli ").as_deref() != Some(version.release()) {
+            return Err(blocked(
+                "the destination's Codex Move verifier does not match its running App Server; restart cocod with the intended Codex release",
+            ));
+        }
+        Ok(version)
     }
 
     pub(in crate::daemon::worker) async fn probe_native_transfer_history(
@@ -24,10 +58,12 @@ impl CodexWorker {
         cwd: &Path,
         conversation: &ArchivedConversation,
     ) -> Result<()> {
+        let version = self
+            .transfer_version()
+            .ok_or_else(|| blocked("the pinned native target verifier is unavailable"))?;
         let binary = self
             .transfer_probe_binary
             .as_ref()
-            .filter(|_| self.supports_native_transfer_probe())
             .ok_or_else(|| blocked("the pinned native target verifier is unavailable"))?;
         let stage = stage.canonicalize().map_err(WorkerError::runtime)?;
         let home = stage.join("codex-home");
@@ -39,6 +75,7 @@ impl CodexWorker {
         write_probe_config(&home, &provider).await?;
         let probe = Probe {
             binary,
+            version,
             cwd: cwd.canonicalize().map_err(WorkerError::runtime)?,
             home,
             environment_home: stage.join("probe-home"),
@@ -52,6 +89,7 @@ impl CodexWorker {
 
 struct Probe<'a> {
     binary: &'a Path,
+    version: MoveCodexVersion,
     cwd: PathBuf,
     home: PathBuf,
     environment_home: PathBuf,
@@ -81,7 +119,7 @@ impl Probe<'_> {
                 .map_err(|_| blocked("isolated target App Server startup timed out"))?
                 .map_err(|_| blocked("isolated Codex App Server could not start"))?;
         let events = tokio::spawn(async move { while events.recv().await.is_some() {} });
-        if client.server_version() != Some(NATIVE_VERSION) {
+        if MoveCodexVersion::from_server(client.server_version()) != Some(self.version) {
             let _ = client.close().await;
             events.abort();
             return Err(blocked("isolated target Codex version changed"));

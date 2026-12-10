@@ -15,6 +15,28 @@ mod live;
 #[path = "ai/progress.rs"]
 mod progress;
 
+#[derive(Clone, Copy)]
+struct CreationReview {
+    operation_id: &'static str,
+    workspace: &'static str,
+    completion: &'static str,
+    approve: bool,
+}
+
+const APPROVAL: CreationReview = CreationReview {
+    operation_id: "ai-approval-check",
+    workspace: "human-approved",
+    completion: "AI approval fixture finished",
+    approve: true,
+};
+
+const DENIAL: CreationReview = CreationReview {
+    operation_id: "ai-denial-check",
+    workspace: "human-denied",
+    completion: "AI denial fixture finished",
+    approve: false,
+};
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires COCO_RUN_REAL_CODEX_COMPAT=1, selected Codex and tmux; scripted loopback, no real model"]
 async fn native_ai_creation_requires_human_approval_and_auto_handles_two_repositories() -> Result<()>
@@ -160,62 +182,8 @@ async fn verify_sessions(
     second: &Path,
 ) -> Result<()> {
     verify_untrusted_inventory(paths, first).await?;
-    let server = TmuxServer::new(paths.data_dir.join("ai-human.tmux.sock"));
-    let progress = progress::Progress::snapshot(paths, first)?;
-    start_jump(
-        &server,
-        &command(paths, binary, first, "", "approval-check"),
-    )
-    .await?;
-    trust_folder(&server).await?;
-    wait_for(&server, "Create workspace").await?;
-    let before = daemon_request(
-        paths,
-        "workspaceCreation.get",
-        json!({
-            "repositoryPath": first, "operationId":"ai-approval-check"
-        }),
-    )
-    .await?;
-    ensure!(
-        before["state"] == "unknown",
-        "unapproved creation ran: {before}"
-    );
-    // The native form renders CoCo's exact action review, including its
-    // repository. No daemon mutation is dispatched before human acceptance.
-    let screen = server.capture().await?;
-    ensure!(
-        screen.contains("human-approved") && screen.contains("frontend"),
-        "missing concrete approval target: {screen}"
-    );
-    wait_for(&server, "enter to submit | esc to cancel").await?;
-    let visible = server.run(["capture-pane", "-p", "-t", SESSION]).await?;
-    let visible = String::from_utf8(visible.stdout)?;
-    ensure!(
-        visible.contains("Run this action?") && visible.contains("enter to submit | esc to cancel"),
-        "native confirmation was not identifiable in the current pane"
-    );
-    server.send_keys(&["Up"]).await?;
-    wait_for(&server, "› 1. True").await?;
-    server.send_keys(&["Enter"]).await?;
-    wait_for(&server, "AI approval fixture finished").await?;
-    ensure!(
-        progress.completed()?,
-        "native turn completion was not persisted"
-    );
-    close_tui(&server, "AI approval").await?;
-    let created = daemon_request(
-        paths,
-        "workspaceCreation.get",
-        json!({
-            "repositoryPath":first, "operationId":"ai-approval-check"
-        }),
-    )
-    .await?;
-    ensure!(
-        created["state"] == "configured",
-        "approved creation did not run: {created}"
-    );
+    verify_creation_review(paths, binary, first, APPROVAL, true).await?;
+    verify_creation_review(paths, binary, first, DENIAL, false).await?;
     let server = TmuxServer::new(paths.data_dir.join("ai-auto.tmux.sock"));
     let progress = progress::Progress::snapshot(paths, first)?;
     start_jump(
@@ -230,20 +198,94 @@ async fn verify_sessions(
     );
     close_tui(&server, "AI automatic").await?;
     for (repo, operation) in [(first, "ai-auto-frontend"), (second, "ai-auto-backend")] {
-        let receipt = daemon_request(
-            paths,
-            "workspaceCreation.get",
-            json!({
-                "repositoryPath":repo, "operationId":operation
-            }),
-        )
-        .await?;
+        let receipt = creation_receipt(paths, repo, operation).await?;
         ensure!(
             receipt["state"] == "configured",
             "wrong repository or missing creation: {receipt}"
         );
     }
     verify_readonly(paths, binary, first).await
+}
+
+async fn verify_creation_review(
+    paths: &TestPaths,
+    binary: &Path,
+    repository: &Path,
+    review: CreationReview,
+    needs_trust: bool,
+) -> Result<()> {
+    let server = TmuxServer::new(paths.data_dir.join(format!("{}.sock", review.operation_id)));
+    let progress = progress::Progress::snapshot(paths, repository)?;
+    start_jump(
+        &server,
+        &command(paths, binary, repository, "", review.operation_id),
+    )
+    .await?;
+    if needs_trust {
+        trust_folder(&server).await?;
+    }
+    wait_for(&server, "enter to submit").await?;
+    let before = creation_receipt(paths, repository, review.operation_id).await?;
+    ensure!(
+        before["state"] == "unknown",
+        "unapproved creation ran: {before}"
+    );
+    // Check the actual live form, not a path or label in scrollback. New
+    // Codex versions can insert other shortcuts between submit and cancel.
+    let visible = server.run(["capture-pane", "-p", "-t", SESSION]).await?;
+    let visible = String::from_utf8(visible.stdout)?;
+    let field_is = |label: &str, value: &str| {
+        visible.lines().any(|line| {
+            line.trim()
+                .strip_prefix(label)
+                .is_some_and(|field| field.trim_start() == value)
+        })
+    };
+    ensure!(
+        visible.contains("Create workspace")
+            && field_is("Repository ", &repository.canonicalize()?.to_string_lossy())
+            && field_is("Workspace ", review.workspace)
+            && visible.contains("Run this action?")
+            && visible.contains("› 2. False")
+            && visible.contains("enter to submit"),
+        "native confirmation did not show the expected action and default: {visible}"
+    );
+    if review.approve {
+        server.send_keys(&["Up"]).await?;
+        wait_for(&server, "› 1. True").await?;
+    }
+    server.send_keys(&["Enter"]).await?;
+    wait_for(&server, review.completion).await?;
+    ensure!(
+        progress.completed()?,
+        "native turn completion was not persisted"
+    );
+    close_tui(&server, review.operation_id).await?;
+    let after = creation_receipt(paths, repository, review.operation_id).await?;
+    let expected = if review.approve {
+        "configured"
+    } else {
+        "unknown"
+    };
+    ensure!(
+        after["state"] == expected,
+        "unexpected state after submitting {}: {after}",
+        review.operation_id
+    );
+    Ok(())
+}
+
+async fn creation_receipt(
+    paths: &TestPaths,
+    repository: &Path,
+    operation_id: &str,
+) -> Result<Value> {
+    daemon_request(
+        paths,
+        "workspaceCreation.get",
+        json!({"repositoryPath": repository, "operationId": operation_id}),
+    )
+    .await
 }
 
 async fn verify_readonly(paths: &TestPaths, binary: &Path, first: &Path) -> Result<()> {
@@ -298,8 +340,11 @@ async fn wait_for(server: &TmuxServer, marker: &str) -> Result<()> {
             return Ok(());
         }
         ensure!(
-            !(marker == "Create workspace" && screen.contains("AI approval fixture finished")),
-            "creation finished without its approval: {screen}"
+            !(marker == "enter to submit"
+                && [APPROVAL, DENIAL]
+                    .iter()
+                    .any(|review| screen.contains(review.completion))),
+            "creation finished without its confirmation form: {screen}"
         );
         ensure!(
             !screen.contains("Connection failed:"),

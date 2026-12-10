@@ -9,8 +9,8 @@ example, keep work on a homelab and use your workstation to run it.
 
 ## Set up a worker
 
-This preview requires Codex **0.171.0** and the same CoCo build on both
-machines. The worker needs Linux with cgroup v2 and a running systemd user
+Use the same Codex release (**0.175.0** or **0.171.0**) and the same CoCo build
+on the home and worker. The worker needs Linux with cgroup v2 and a running systemd user
 manager. Keep that manager running after logout if the worker should accept
 work while you're away. Make `cocod`, `codex`, and Git available to the
 worker account over SSH, and include Git in the systemd user services' `PATH`.
@@ -57,8 +57,9 @@ coco --home homelab worker setup laptop --ssh laptop-from-homelab
 coco --home homelab doctor --worker laptop
 ```
 
-`doctor` checks SSH and execution prerequisites. The worker is available
-once registered. If the reply is lost, repeat the same setup command.
+`doctor` checks SSH and execution prerequisites, including matching Codex
+versions. The worker is available once registered. If the setup reply is
+lost, repeat the same setup command.
 
 ### Register manually instead
 

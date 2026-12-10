@@ -236,6 +236,12 @@ fn automatic_approval_is_explicit_and_read_only_removes_every_mutation_grant() {
             .unwrap();
         assert_eq!(server["default_tools_approval_mode"], expected_mode);
         let args = server["args"].as_array().unwrap();
+        let confirm = writes && expected_mode == "prompt";
+        assert_eq!(args.iter().any(|arg| arg == "--confirm-changes"), confirm);
+        assert_eq!(
+            config["features"].get("mcp_connection_sharing"),
+            confirm.then_some(&serde_json::Value::Bool(false)),
+        );
         for flag in [
             "--allow-create",
             "--allow-send",

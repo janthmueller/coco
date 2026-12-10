@@ -2,9 +2,10 @@ use super::*;
 use crate::tui::WorkerJump;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires explicit route proof, Linux user systemd, tmux and Codex 0.171.0; no model"]
+#[ignore = "requires explicit route proof, Linux user systemd, tmux and Codex 0.171.0 or 0.175.0; no model"]
 async fn fresh_worker_jump_opens_without_a_first_send() -> Result<()> {
-    if env::var("COCO_RUN_REMOTE_ROUTE_PROOF").as_deref() != Ok("1") || !selected_contract()? {
+    if env::var("COCO_RUN_REMOTE_ROUTE_PROOF").as_deref() != Ok("1") || !selected_worker_contract()?
+    {
         return Ok(());
     }
     let fixture = RoutedFixture::new().await?;

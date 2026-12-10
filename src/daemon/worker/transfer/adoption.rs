@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use super::{NATIVE_VERSION, blocked, history::require_seal, request, validate_rollout};
+use super::{blocked, history::require_seal, request, validate_rollout};
 use crate::coordinator::WorkerRuntime as _;
 use crate::daemon::worker::{CodexWorker, WorkerError};
 use crate::domain::workspace_transfer::ArchivedConversation;
@@ -23,7 +23,7 @@ impl CodexWorker {
         rollout: &[u8],
         allow_adoption: bool,
     ) -> Result<()> {
-        if self.client.server_version() != Some(NATIVE_VERSION) {
+        if self.transfer_version().is_none() {
             return Err(blocked(
                 "mapped history requires the verified Codex version",
             ));

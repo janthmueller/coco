@@ -39,6 +39,10 @@ impl Coordinator {
         transfer: uuid::Uuid,
         workspace: &Workspace,
     ) -> Result<LocalTransferStopResult, CoordinatorError> {
+        let (_, _, identity) = self
+            .store
+            .inspect_transfer_source(transfer, &workspace.id)?;
+        self.require_move_version(identity.codex_version)?;
         if workspace.availability != WorkspaceAvailability::Open
             || workspace.lifecycle != WorkspaceLifecycle::Ready
         {

@@ -1,6 +1,7 @@
 use super::*;
 use crate::domain::remote_worker::{Placement, Stage};
 use crate::domain::transfer_stop::{SourceStop, StopBoundary, UnusedPlacement};
+use crate::domain::workspace_transfer::MoveCodexVersion;
 use crate::transfer_archive::Archive;
 
 fn preview(source: &Source) -> LocalTransferSourceParams {
@@ -30,6 +31,51 @@ fn reopen(source: &Source) -> Coordinator {
         "after-prepared-stop".into(),
     )
     .with_local_transfer_capture(&source.data)
+}
+
+#[tokio::test]
+async fn move_version_mismatch_cannot_reserve_or_dispatch_after_restart() -> anyhow::Result<()> {
+    let mut source = Source::new().await;
+    source.destination.codex_version = MoveCodexVersion::V175;
+    assert!(
+        source
+            .coordinator
+            .transfer_source(source.reserve())
+            .await
+            .is_err()
+    );
+    assert!(!source.fixture.store.has_workspace_transfer_holds()?);
+    assert!(!source.path().exists());
+
+    *source.fixture.worker.transfer_version.lock().unwrap() = MoveCodexVersion::V175;
+    assert_eq!(
+        source.coordinator.transfer_source(source.reserve()).await?,
+        Outcome::Reserved
+    );
+    *source.fixture.worker.transfer_version.lock().unwrap() = MoveCodexVersion::V171;
+    let restored = reopen(&source);
+    assert!(restored.stop_transfer_source(stop(&source)).await.is_err());
+    assert!(matches!(
+        restored
+            .store
+            .source_stop(source.transfer, &source.workspace.id)?,
+        SourceStop::Held
+    ));
+    assert!(source.fixture.store.has_workspace_transfer_holds()?);
+    assert_eq!(
+        source
+            .fixture
+            .worker
+            .transfer_stop
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .dispatches,
+        0
+    );
+    assert!(source.workspace.worktree_path.as_ref().unwrap().is_dir());
+    Ok(())
 }
 
 #[tokio::test]

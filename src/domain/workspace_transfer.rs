@@ -5,6 +5,37 @@ use uuid::Uuid;
 
 pub(crate) const MAX_MOVE_ROLLOUT_BYTES: u64 = 64 * 1024 * 1024;
 
+/// Move's verified native history contracts, narrower than general Codex
+/// compatibility. An omitted version in a legacy proof means 0.171.0.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub(crate) enum MoveCodexVersion {
+    #[default]
+    #[serde(rename = "0.171.0")]
+    V171,
+    #[serde(rename = "0.175.0")]
+    V175,
+}
+
+impl MoveCodexVersion {
+    pub(crate) const fn release(self) -> &'static str {
+        match self {
+            Self::V171 => "0.171.0",
+            Self::V175 => "0.175.0",
+        }
+    }
+
+    pub(crate) fn from_server(version: Option<&str>) -> Option<Self> {
+        let version = version?;
+        [Self::V171, Self::V175]
+            .into_iter()
+            .find(|candidate| candidate.release() == version)
+    }
+
+    fn is_legacy(&self) -> bool {
+        *self == Self::V171
+    }
+}
+
 /// A planned identity, not proof that a remote coordinator owns it.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -13,6 +44,8 @@ pub(crate) struct TransferDestination {
     pub(crate) workspace_id: Uuid,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) repository: Option<TransferRepository>,
+    #[serde(default, skip_serializing_if = "MoveCodexVersion::is_legacy")]
+    pub(crate) codex_version: MoveCodexVersion,
 }
 
 /// A repository ID alone does not pin the registered checkout for linked worktrees.
@@ -62,6 +95,8 @@ pub(crate) struct TransferIdentity {
     pub(crate) target: Participant,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) target_repository: Option<TransferRepository>,
+    #[serde(default, skip_serializing_if = "MoveCodexVersion::is_legacy")]
+    pub(crate) codex_version: MoveCodexVersion,
 }
 
 pub(crate) type SnapshotDigest = [u8; 32];
@@ -156,6 +191,12 @@ pub(crate) struct PeerHello {
     pub(crate) target: Uuid,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) repository: Option<TransferRepository>,
+    #[serde(default, skip_serializing_if = "MoveCodexVersion::is_legacy")]
+    pub(crate) codex_version: MoveCodexVersion,
+    /// A signed purpose: this session cannot check, prepare or activate a
+    /// move, and makes no claim about the target's native release.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) cancellation_only: bool,
 }
 
 #[derive(Debug, Deserialize, Serialize)]

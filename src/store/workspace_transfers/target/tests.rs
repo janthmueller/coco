@@ -18,6 +18,7 @@ fn cancelled_target_refuses_staging_and_retired_ids_without_a_mapping() {
                 workspace: Uuid::new_v4().to_string(),
             },
             target_repository: None,
+            codex_version: Default::default(),
         };
         let digest = [0x11; 32];
         if already_staged {
@@ -66,6 +67,7 @@ fn target_claim_is_bound_and_survives_restart_without_a_workspace() {
             workspace: Uuid::new_v4().to_string(),
         },
         target_repository: None,
+        codex_version: Default::default(),
     };
     let digest = [0x11; 32];
     assert!(store.claim_transfer_target(&identity, digest).is_err());

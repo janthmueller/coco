@@ -144,15 +144,15 @@ async fn checks_reject_unconfigured_names_and_cap_concurrent_probes() {
     let catalog = WorkerCatalog::parse("[workers.build]\nssh = 'build'").unwrap();
     let _active = catalog.diagnostic_slot.try_acquire().unwrap();
     assert!(matches!(
-        catalog.diagnose("missing").await,
+        catalog.diagnose("missing", None).await,
         Err(LookupError::Unknown)
     ));
     assert!(matches!(
-        catalog.diagnose("local").await,
+        catalog.diagnose("local", None).await,
         Err(LookupError::Local)
     ));
     assert!(matches!(
-        catalog.diagnose("build").await,
+        catalog.diagnose("build", None).await,
         Err(LookupError::Busy)
     ));
 }

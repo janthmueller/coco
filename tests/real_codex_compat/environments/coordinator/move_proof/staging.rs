@@ -13,9 +13,10 @@ const SOURCE: &str = "workspace.transfer.source";
 mod handoff;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "explicit local transfer proof; Linux user systemd and Codex 0.171.0; scripted provider"]
+#[ignore = "explicit local transfer proof; Linux user systemd and Codex 0.171.0 or 0.175.0; scripted provider"]
 async fn stages_a_real_sealed_source_without_target_activation() -> Result<()> {
-    if env::var("COCO_RUN_LOCAL_TRANSFER_PROOF").as_deref() != Ok("1") || !selected_contract()? {
+    if env::var("COCO_RUN_LOCAL_TRANSFER_PROOF").as_deref() != Ok("1") || !selected_move_contract()?
+    {
         return Ok(());
     }
     let fixture = MoveFixture::new().await?;

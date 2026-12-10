@@ -34,6 +34,16 @@ fn selected_contract() -> Result<bool> {
     Ok(true)
 }
 
+fn selected_worker_contract() -> Result<bool> {
+    require_explicit_opt_in()?;
+    let expected = codex_compat::expected_version();
+    ensure!(
+        matches!(expected.as_str(), "codex-cli 0.171.0" | "codex-cli 0.175.0"),
+        "Remote Worker proof requires Codex 0.171.0 or 0.175.0, got {expected}"
+    );
+    Ok(true)
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires COCO_RUN_REAL_CODEX_COMPAT=1 and Codex 0.171.0; private loopback fixtures, no real model"]
 async fn native_environment_settings_route_tools_after_start_resume_and_fork() -> Result<()> {

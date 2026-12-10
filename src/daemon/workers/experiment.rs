@@ -10,7 +10,7 @@ use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 
 use crate::codex::CodexClient;
-use crate::daemon::worker_agent::NATIVE_VERSION;
+use crate::daemon::worker_agent::contract::CodexVersion;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,9 +39,12 @@ pub(in crate::daemon) fn enabled(codex_home: Option<&Path>) -> Result<bool> {
 }
 
 pub(in crate::daemon) async fn confirm_version(client: &CodexClient, enabled: bool) -> Result<()> {
-    if enabled && client.server_version() != Some(NATIVE_VERSION) {
+    if enabled && CodexVersion::from_release(client.server_version()).is_none() {
         let _ = client.close().await;
-        anyhow::bail!("experimental remote placement requires Codex {NATIVE_VERSION}");
+        anyhow::bail!(
+            "experimental remote placement requires Codex {}",
+            CodexVersion::SUPPORTED
+        );
     }
     Ok(())
 }

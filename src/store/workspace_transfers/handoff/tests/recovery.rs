@@ -1,9 +1,11 @@
 use super::*;
 use crate::domain::transfer_stop::TransferStopIntent;
-use crate::domain::workspace_transfer::TransferRepository;
+use crate::domain::workspace_transfer::{
+    MoveCodexVersion, Participant, TransferIdentity, TransferRepository,
+};
 
 #[test]
-fn a_scoped_reservation_survives_reopen_and_cannot_change_target_repository() {
+fn a_scoped_reservation_survives_reopen_and_pins_repository_and_native_release() {
     let directory = tempfile::tempdir().unwrap();
     let db = directory.path().join("move.sqlite");
     let store = Store::open(&db).unwrap();
@@ -20,6 +22,7 @@ fn a_scoped_reservation_survives_reopen_and_cannot_change_target_repository() {
         coordinator_id: Uuid::new_v4(),
         workspace_id: Uuid::new_v4(),
         repository: Some(repository.clone()),
+        codex_version: MoveCodexVersion::V175,
     };
     assert!(
         store
@@ -32,12 +35,19 @@ fn a_scoped_reservation_survives_reopen_and_cannot_change_target_repository() {
         .inspect_transfer_source(transfer, &workspace.id)
         .unwrap();
     assert_eq!(saved.target_repository.as_ref(), Some(&repository));
+    assert_eq!(saved.codex_version, MoveCodexVersion::V175);
     assert_eq!(
         store
             .has_source_reservation(transfer, &workspace.id, &target)
             .unwrap(),
         Some(true)
     );
+    target.codex_version = MoveCodexVersion::V171;
+    assert!(matches!(
+        store.has_source_reservation(transfer, &workspace.id, &target),
+        Err(StoreError::WorkspaceTransferConflict)
+    ));
+    target.codex_version = MoveCodexVersion::V175;
     target.repository.as_mut().unwrap().path = "/fixture-target/another-checkout".into();
     assert!(
         store
@@ -62,6 +72,7 @@ fn seal(store: &Store) -> (TransferStopIntent, HandoffProof) {
         coordinator_id: Uuid::new_v4(),
         workspace_id: Uuid::new_v4(),
         repository: None,
+        codex_version: Default::default(),
     };
     store
         .reserve_transfer_source(transfer, &workspace, destination.clone(), None)
@@ -85,6 +96,7 @@ fn seal(store: &Store) -> (TransferStopIntent, HandoffProof) {
                 workspace: destination.workspace_id.to_string(),
             },
             target_repository: None,
+            codex_version: destination.codex_version,
         },
         digest,
         verification_id: Uuid::new_v4(),

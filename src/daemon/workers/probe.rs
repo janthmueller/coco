@@ -1,4 +1,4 @@
-use crate::daemon::worker_agent::NATIVE_VERSION;
+use crate::daemon::worker_agent::contract::CodexVersion;
 use crate::diagnostics::{ProbeError, capture_command, parse_version};
 use crate::protocol::{DiagnosticCheck, DiagnosticStatus};
 pub(super) use crate::ssh::command as ssh_command;
@@ -7,11 +7,10 @@ pub(super) use crate::ssh::command as ssh_command;
 const HEADER: &str = "coco-worker/2";
 const PROBE_SCRIPT: &str = include_str!("probe/worker.sh");
 
-pub(super) async fn check(alias: &str) -> Vec<DiagnosticCheck> {
+pub(super) async fn check(alias: &str, home_version: Option<&str>) -> Vec<DiagnosticCheck> {
     match capture_command(ssh_command(alias, &probe_command())).await {
-        Ok(output) => {
-            parse(&output).unwrap_or_else(|| vec![probe_error(ProbeError::InvalidOutput)])
-        }
+        Ok(output) => parse(&output, home_version)
+            .unwrap_or_else(|| vec![probe_error(ProbeError::InvalidOutput)]),
         Err(error) => vec![probe_error(error)],
     }
 }
@@ -23,7 +22,7 @@ fn probe_command() -> String {
     format!("/bin/sh -c {script}")
 }
 
-fn parse(output: &str) -> Option<Vec<DiagnosticCheck>> {
+fn parse(output: &str, home_version: Option<&str>) -> Option<Vec<DiagnosticCheck>> {
     let lines: Vec<_> = output.lines().collect();
     let [HEADER, os, codex, git, launcher] = lines.as_slice() else {
         return None;
@@ -42,7 +41,7 @@ fn parse(output: &str) -> Option<Vec<DiagnosticCheck>> {
                 "The worker must run Linux",
             )
         },
-        codex_check(codex),
+        codex_check(codex, home_version),
         match git {
             Some(version) => {
                 DiagnosticCheck::new("worker.git", "SSH Git", DiagnosticStatus::Ok, version)
@@ -104,17 +103,32 @@ fn parse_tool(line: &str, prefix: &str, unavailable: &str) -> Option<Option<Stri
     }
 }
 
-fn codex_check(version: Option<String>) -> DiagnosticCheck {
+fn codex_check(version: Option<String>, home_version: Option<&str>) -> DiagnosticCheck {
     match version {
-        Some(version) if version == NATIVE_VERSION => {
+        Some(version) if CodexVersion::from_release(Some(&version)).is_none() => {
+            DiagnosticCheck::new(
+                "worker.codex",
+                "Codex",
+                DiagnosticStatus::Error,
+                format!(
+                    "{version}; expected {} for worker execution",
+                    CodexVersion::SUPPORTED
+                ),
+            )
+        }
+        Some(version) if home_version.is_none_or(|home| home == version) => {
             DiagnosticCheck::new("worker.codex", "Codex", DiagnosticStatus::Ok, version)
         }
         Some(version) => DiagnosticCheck::new(
             "worker.codex",
             "Codex",
             DiagnosticStatus::Error,
-            format!("{version}; expected {NATIVE_VERSION} for worker execution"),
-        ),
+            format!(
+                "Worker: {version}; Home: {}",
+                home_version.unwrap_or("unknown")
+            ),
+        )
+        .hint("Use the same supported Codex release on the Home and Worker."),
         None => DiagnosticCheck::new(
             "worker.codex",
             "Codex",

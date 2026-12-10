@@ -36,14 +36,22 @@ fn hello(home: &Path, worker: Uuid) -> Result<Output> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    child
+    let written = child
         .stdin
         .take()
         .unwrap()
         .write_all(&serde_json::to_vec(&json!({
             "id":Uuid::new_v4(), "version":1, "worker":worker, "action":{"type":"hello"}
-        }))?)?;
-    Ok(child.wait_with_output()?)
+        }))?);
+    let output = child.wait_with_output()?;
+    // An unprovisioned worker can reject the command before reading stdin.
+    // Preserve its failure for the caller instead of racing that early exit.
+    if let Err(error) = written
+        && (error.kind() != std::io::ErrorKind::BrokenPipe || output.status.success())
+    {
+        return Err(error.into());
+    }
+    Ok(output)
 }
 
 #[test]

@@ -123,6 +123,7 @@ impl Source {
                 coordinator_id: Uuid::new_v4(),
                 workspace_id: Uuid::new_v4(),
                 repository: None,
+                codex_version: Default::default(),
             },
             data,
         }
@@ -243,6 +244,7 @@ async fn only_the_enabled_scoped_reservation_can_hold_and_cancel_the_exact_sourc
             coordinator_id: source.destination.coordinator_id,
             workspace_id: Uuid::new_v4(),
             repository: None,
+            codex_version: source.destination.codex_version,
         },
     });
     assert_eq!(

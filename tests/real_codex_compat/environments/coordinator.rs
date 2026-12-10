@@ -16,9 +16,10 @@ const REMOTE: &str = "remote-fixture";
 const LOCAL: &str = "local-fixture";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires COCO_RUN_REMOTE_ROUTE_PROOF=1, Linux user systemd and real Codex 0.171.0; no model"]
+#[ignore = "requires COCO_RUN_REMOTE_ROUTE_PROOF=1, Linux user systemd and real Codex 0.171.0 or 0.175.0; no model"]
 async fn coco_created_worker_and_local_workspaces_route_to_their_own_executors() -> Result<()> {
-    if env::var("COCO_RUN_REMOTE_ROUTE_PROOF").as_deref() != Ok("1") || !selected_contract()? {
+    if env::var("COCO_RUN_REMOTE_ROUTE_PROOF").as_deref() != Ok("1") || !selected_worker_contract()?
+    {
         return Ok(());
     }
     let fixture = RoutedFixture::new().await?;
@@ -80,6 +81,7 @@ impl RoutedFixture {
         for directory in [&paths.home, &paths.codex_home, &paths.data_dir] {
             fs::create_dir(directory)?;
         }
+        verify_codex_version(&binary, &paths).await?;
         let repo = root.join("repo");
         prepare_repository(&repo)?;
         fs::write(

@@ -83,7 +83,9 @@ machine.
 
 ## Project status
 
-CoCo runs on Linux and macOS and is tested with Codex 0.171.0, 0.169.0, and 0.166.0.
+CoCo runs on Linux and macOS and is tested with Codex 0.175.0, 0.171.0, 0.169.0,
+and 0.166.0. Use matching Codex 0.175.0 or 0.171.0 on the home and remote
+worker, and on both homes for workspace Move.
 The 0.x series is under active development.
 Resource measurements and limits are Linux features; limits require a
 compatible systemd user session.

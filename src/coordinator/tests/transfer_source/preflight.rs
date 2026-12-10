@@ -198,7 +198,7 @@ async fn dry_run_target_requires_a_registered_anchor_without_creating_transfer_s
     };
     assert!(
         matches!(site.coordinator.transfer_peer(request(LocalTransferPeerAction::Hello {
-        nonce: Uuid::new_v4(), expected_target: Some(target), check_only: true,
+        nonce: Uuid::new_v4(), expected_target: Some(target), check_only: true, cancellation_only: false,
     })).await?, TransferPeerResult::Hello { hello } if hello.proof.source == source)
     );
     let anchor = site.workspace.base_sha.as_deref().unwrap();
@@ -256,6 +256,7 @@ async fn dry_run_target_requires_a_registered_anchor_without_creating_transfer_s
             nonce: Uuid::new_v4(),
             expected_target: Some(target),
             check_only: false,
+            cancellation_only: false,
         }))
         .await?;
     assert!(site.data.join("workspace-transfers").is_dir());

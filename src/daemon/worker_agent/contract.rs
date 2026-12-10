@@ -13,6 +13,38 @@ pub(in crate::daemon) const VERSION: u16 = 1;
 pub(in crate::daemon) const MAX_FRAME: usize = 16 * 1024;
 pub(in crate::daemon) const MAX_RESOURCE_ATTEMPTS: usize = 32;
 
+/// Native executor releases proven against the same release on the Home.
+/// Omission is the old 0.171.0 contract, never a request to auto-detect.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(in crate::daemon) enum CodexVersion {
+    #[default]
+    #[serde(rename = "0.171.0")]
+    V171,
+    #[serde(rename = "0.175.0")]
+    V175,
+}
+
+impl CodexVersion {
+    pub(in crate::daemon) const SUPPORTED: &str = "0.171.0 or 0.175.0";
+
+    pub(in crate::daemon) fn from_release(version: Option<&str>) -> Option<Self> {
+        [Self::V171, Self::V175]
+            .into_iter()
+            .find(|candidate| Some(candidate.release()) == version)
+    }
+
+    pub(in crate::daemon) const fn release(self) -> &'static str {
+        match self {
+            Self::V171 => "0.171.0",
+            Self::V175 => "0.175.0",
+        }
+    }
+
+    pub(super) const fn is_legacy(&self) -> bool {
+        matches!(self, Self::V171)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(in crate::daemon) struct Attempt {
@@ -83,6 +115,9 @@ pub(in crate::daemon) struct LaunchSpec {
     // its one-shot Start boundary. None preserves existing ledger rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::daemon) resource_policy: Option<WorkspaceResourcePolicySnapshot>,
+    // Frozen with the one-shot Start, not with the repeatable reservation.
+    #[serde(default, skip_serializing_if = "CodexVersion::is_legacy")]
+    pub(in crate::daemon) codex_version: CodexVersion,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -91,6 +126,10 @@ pub(in crate::daemon) struct Request {
     pub(in crate::daemon) version: u16,
     pub(in crate::daemon) id: Uuid,
     pub(in crate::daemon) worker: Uuid,
+    // Reserve, Start and Inspect use this exact native version. Preserve
+    // the original frame for 0.171.0; older helpers reject an unknown field.
+    #[serde(default, skip_serializing_if = "CodexVersion::is_legacy")]
+    pub(in crate::daemon) codex_version: CodexVersion,
     pub(in crate::daemon) action: Action,
 }
 
@@ -179,5 +218,6 @@ pub(in crate::daemon) enum Rejection {
     WrongVersion,
     WorkerUnavailable,
     BindingRejected,
+    CodexVersionMismatch,
     OperationUnconfirmed,
 }

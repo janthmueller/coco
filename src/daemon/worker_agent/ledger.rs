@@ -11,7 +11,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, pa
 use thiserror::Error;
 use uuid::Uuid;
 
-use super::contract::{Attempt, LaunchSpec, Phase};
+use super::contract::{Attempt, CodexVersion, LaunchSpec, Phase};
 use crate::domain::runtime::WorkspaceResourcePolicySnapshot;
 
 #[derive(Debug, Error)]
@@ -128,7 +128,7 @@ impl Ledger {
         spec: &LaunchSpec,
     ) -> Result<Phase, FenceError> {
         self.verify_worker(attempt)?;
-        if spec.resource_policy.is_some() {
+        if spec.resource_policy.is_some() || !spec.codex_version.is_legacy() {
             return Err(FenceError::WrongSpec);
         }
         let tx = self
@@ -139,6 +139,7 @@ impl Ledger {
                 let phase = row.exact(attempt)?;
                 let mut reserved: LaunchSpec = serde_json::from_str(&row.spec)?;
                 reserved.resource_policy = None;
+                reserved.codex_version = CodexVersion::default();
                 if reserved != *spec {
                     return Err(FenceError::WrongSpec);
                 }
@@ -178,6 +179,7 @@ impl Ledger {
     pub(super) fn begin_start(
         &mut self,
         attempt: Attempt,
+        codex_version: CodexVersion,
         policy: Option<&WorkspaceResourcePolicySnapshot>,
     ) -> Result<bool, FenceError> {
         self.verify_worker(attempt)?;
@@ -194,13 +196,16 @@ impl Ledger {
         let current = read(&tx, attempt)?.ok_or(FenceError::WrongGeneration)?;
         let phase = current.exact(attempt)?;
         let mut spec: LaunchSpec = serde_json::from_str(&current.spec)?;
-        if current.dispatched && spec.resource_policy.as_ref() != policy {
+        if current.dispatched
+            && (spec.resource_policy.as_ref() != policy || spec.codex_version != codex_version)
+        {
             return Err(FenceError::WrongSpec);
         }
         if phase != Phase::Reserved || current.dispatched {
             return Ok(false);
         }
         spec.resource_policy = policy.cloned();
+        spec.codex_version = codex_version;
         tx.execute(
             "UPDATE writer SET dispatched = 1, spec = ?2 WHERE workspace = ?1",
             params![attempt.workspace.to_string(), serde_json::to_string(&spec)?],

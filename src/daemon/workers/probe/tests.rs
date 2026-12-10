@@ -1,5 +1,11 @@
 use super::*;
 
+const NATIVE_VERSION: &str = "0.171.0";
+
+fn parse(output: &str) -> Option<Vec<DiagnosticCheck>> {
+    super::parse(output, None)
+}
+
 #[test]
 fn ssh_destination_is_separate_from_the_fixed_probe_and_no_forwarding_is_requested() {
     let probe = probe_command();
@@ -57,6 +63,30 @@ fn parses_verified_version_and_preserves_only_safe_platform_and_tool_details() {
             .unwrap()
             .contains("private-platform")
     );
+}
+
+#[test]
+fn compares_both_verified_releases_to_the_home() {
+    for (worker, home, status) in [
+        ("0.171.0", "0.171.0", DiagnosticStatus::Ok),
+        ("0.175.0", "0.175.0", DiagnosticStatus::Ok),
+        ("0.175.0", "0.171.0", DiagnosticStatus::Error),
+        ("0.171.0", "0.175.0", DiagnosticStatus::Error),
+        (
+            "0.175.0-alpha.1",
+            "0.175.0-alpha.1",
+            DiagnosticStatus::Error,
+        ),
+    ] {
+        let output = format!(
+            "{HEADER}\nLinux\ncodex-cli {worker}\ngit version 2.51.0\nlauncher git available\n"
+        );
+        let checks = super::parse(&output, Some(home)).unwrap();
+        assert_eq!(checks[2].status, status, "Worker {worker}, Home {home}");
+        if worker != home {
+            assert!(checks[2].message.contains(home) && checks[2].message.contains(worker));
+        }
+    }
 }
 
 #[test]

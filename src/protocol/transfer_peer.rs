@@ -39,6 +39,8 @@ pub(crate) enum LocalTransferPeerAction {
         expected_target: Option<Uuid>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         check_only: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        cancellation_only: bool,
     },
     Check {
         check: TransferPeerCheck,

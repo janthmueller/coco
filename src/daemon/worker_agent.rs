@@ -17,7 +17,6 @@ mod systemd;
 mod tests;
 pub(super) mod witness;
 
-pub(super) const NATIVE_VERSION: &str = "0.171.0";
 pub(super) const SSH_REQUEST: &str = "exec cocod --worker-mode request";
 pub(super) const SSH_BRIDGE: &str = "exec cocod --worker-mode bridge";
 

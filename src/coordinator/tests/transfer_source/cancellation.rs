@@ -5,7 +5,8 @@ use anyhow::{Context, Result, ensure};
 use super::keys::pin_handoff_keys;
 use super::*;
 use crate::domain::workspace_transfer::{
-    CancellationProof, SignedCancellation, SignedHandoff, TargetTransferPhase,
+    CancellationProof, MoveCodexVersion, SignedCancellation, SignedHandoff, SignedPeerHello,
+    TargetTransferPhase,
 };
 use crate::protocol::{
     LocalTransferHandoffParams as Handoff, LocalTransferHandoffResult as Reply,
@@ -34,7 +35,7 @@ async fn cancelled_target_releases_name_and_thread_but_preserves_data_across_res
     let old_path = worktree_for(&target, &old_id)?;
     fs::write(old_path.join("README.md"), b"retained target edit\n")?;
     let receipt = cancel_source(&source, &target, &ready).await?;
-    cancel_with_scoped_peer(&site, &target, &receipt).await?;
+    cancel_across_native_versions(&source, &site, &target, &receipt).await?;
     let cancel = || Handoff::CancelTarget {
         receipt: receipt.clone(),
     };
@@ -111,6 +112,70 @@ async fn cancelled_target_releases_name_and_thread_but_preserves_data_across_res
             .join(format!("{}.incoming", old_transfer.simple()))
             .is_file()
     );
+    Ok(())
+}
+
+async fn cancel_across_native_versions(
+    source: &Source,
+    site: &Site,
+    target: &Coordinator,
+    receipt: &SignedCancellation,
+) -> Result<()> {
+    let version = &site.fixture.worker.transfer_version;
+    *version.lock().unwrap() = MoveCodexVersion::V175;
+    let identity = &receipt.proof.identity;
+    let request = |cancellation_only| LocalTransferPeerParams {
+        source_id: identity.source.coordinator,
+        repository: site.repo.clone(),
+        expected_repository: identity.target_repository.clone(),
+        action: PeerAction::Hello {
+            nonce: Uuid::new_v4(),
+            expected_target: Some(identity.target.coordinator),
+            check_only: false,
+            cancellation_only,
+        },
+    };
+    let TransferPeerResult::Hello { hello } = target.transfer_peer(request(false)).await? else {
+        anyhow::bail!("missing normal Move challenge");
+    };
+    assert_eq!(hello.proof.codex_version, MoveCodexVersion::V175);
+    let error = source
+        .coordinator
+        .transfer_handoff(Handoff::VerifyPeer { hello })
+        .await
+        .unwrap_err();
+    let message = error.to_string();
+    ensure!(
+        message.contains("source: 0.171.0, destination: 0.175.0"),
+        "{error}"
+    );
+    ensure!(!message.contains("use Codex"), "{error}");
+
+    let TransferPeerResult::Hello { hello } = target.transfer_peer(request(true)).await? else {
+        anyhow::bail!("missing cancellation challenge");
+    };
+    ensure!(hello.proof.cancellation_only);
+    let mut altered = SignedPeerHello {
+        proof: hello.proof.clone(),
+        signature: hello.signature.clone(),
+    };
+    altered.proof.cancellation_only = false;
+    ensure!(
+        source
+            .coordinator
+            .transfer_handoff(Handoff::VerifyPeer { hello: altered })
+            .await
+            .is_err()
+    );
+    ensure!(
+        source
+            .coordinator
+            .transfer_handoff(Handoff::VerifyPeer { hello })
+            .await?
+            == Reply::PeerVerified
+    );
+    cancel_with_scoped_peer(site, target, receipt).await?;
+    *version.lock().unwrap() = MoveCodexVersion::V171;
     Ok(())
 }
 

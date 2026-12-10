@@ -7,9 +7,9 @@ use super::*;
 mod openssh;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires isolated Linux user systemd, OpenSSH, tmux and Codex 0.171.0"]
+#[ignore = "requires isolated Linux user systemd, OpenSSH, tmux and Codex 0.171.0 or 0.175.0"]
 async fn cli_move_over_ssh_recovers_a_lost_reply_and_jumps_in_the_native_thread() -> Result<()> {
-    if env::var("COCO_RUN_SSH_MOVE_CLI_PROOF").as_deref() != Ok("1") || !selected_contract()? {
+    if env::var("COCO_RUN_SSH_MOVE_CLI_PROOF").as_deref() != Ok("1") || !selected_move_contract()? {
         return Ok(());
     }
     ensure!(

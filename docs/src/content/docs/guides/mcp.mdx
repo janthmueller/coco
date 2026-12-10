@@ -61,9 +61,9 @@ coco mcp serve --repository /absolute/path/to/project
 
 ### Show workspace information in Codex
 
-With Codex 0.171.0, you can show the workspace name and current resource use
-in the native terminal UI. After adding the `coco` server above, enable the
-optional statusline feature in the same user configuration:
+With Codex 0.171.0 or 0.175.0, you can show the workspace name and current
+resource use in the native terminal UI. After adding the `coco` server above,
+enable the optional statusline feature in the same user configuration:
 
 ```toml title="~/.codex/config.toml"
 [features]
@@ -157,7 +157,18 @@ returns `CONFIRMATION_UNAVAILABLE`. Neither dispatches the action. Reviews
 over 16 KiB return `CONFIRMATION_TOO_LARGE`; use an ordinary CoCo command for
 those messages. After acceptance, normal operation and retry rules apply.
 
-`coco ai` enables these reviews automatically. See
+If you configured CoCo's MCP server directly in Codex 0.175.0 and get
+`CONFIRMATION_UNAVAILABLE` instead of a confirmation dialog, start a new
+local Codex session with:
+
+```bash
+codex --no-daemon --disable mcp_connection_sharing
+```
+
+Keep `--confirm-changes` in the server configuration and leave `cocod`
+running. `--no-daemon` skips Codex's own background server for this launch.
+
+`coco ai` handles this automatically. See
 [Natural-language control](../ai/) for its optional automatic mode.
 
 ## Allow cleanup

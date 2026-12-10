@@ -8,7 +8,9 @@ use uuid::Uuid;
 use super::{MoveArgs, MoveTarget, local, peer};
 use crate::cli::homes::TransferHome;
 use crate::cli::prompt::{Choice, Interaction};
-use crate::domain::workspace_transfer::{TransferRepository, valid_repository_path};
+use crate::domain::workspace_transfer::{
+    SignedCancellation, TransferRepository, valid_repository_path,
+};
 use crate::protocol::{RepositoryResolveParams, RepositoryScope};
 use crate::rpc::RpcClient;
 
@@ -85,6 +87,17 @@ pub(super) struct PlannedTarget<'a> {
 }
 
 impl<'a> PlannedTarget<'a> {
+    pub(super) async fn cancel(self, receipt: SignedCancellation) -> Result<()> {
+        let identity = &receipt.proof.identity;
+        ensure!(
+            identity.source.coordinator == self.plan.source
+                && Some(identity.target.coordinator) == self.authority
+                && identity.target_repository == self.repository,
+            "cancellation belongs to another source or destination"
+        );
+        peer::cancel(self.plan.client, &self.alias, receipt).await
+    }
+
     pub(super) async fn open(self) -> Result<peer::Peer<'a>> {
         let result = peer::Peer::connect(
             self.plan.client,

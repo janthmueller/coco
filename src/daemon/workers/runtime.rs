@@ -18,7 +18,7 @@ use crate::codex::CodexClient;
 use crate::coordinator::{
     ExpectedWorkerCheckout, WorkerCheckoutProbe, WorkerError, WorkerExecutionEnvironment,
 };
-use crate::daemon::worker_agent::{NATIVE_VERSION, contract as wire};
+use crate::daemon::worker_agent::contract as wire;
 use crate::domain::remote_worker::{Attempt, Installation, Placement, Route, Stage};
 use crate::domain::runtime::{
     WorkspaceExecutorStatus, WorkspaceResourceCapabilities, WorkspaceResourceControllerStatus,
@@ -44,6 +44,29 @@ use filesystem::Filesystem;
 #[error("{0}")]
 struct RemoteDiagnostic(&'static str);
 
+#[derive(Debug, thiserror::Error)]
+#[error("worker Codex does not match the required Home version")]
+struct WorkerVersionMismatch {
+    expected: wire::CodexVersion,
+    inspecting: bool,
+}
+
+impl WorkerVersionMismatch {
+    fn hint(&self) -> &'static str {
+        if self.inspecting {
+            return "The existing Worker runtime uses a different Codex version. Use coco runtime stop before retrying";
+        }
+        match self.expected {
+            wire::CodexVersion::V171 => {
+                "The Worker must use Codex 0.171.0 to match its Home. Run coco doctor --worker NAME"
+            }
+            wire::CodexVersion::V175 => {
+                "The Worker must use Codex 0.175.0 to match its Home. Run coco doctor --worker NAME"
+            }
+        }
+    }
+}
+
 const CHECK_WORKER: RemoteDiagnostic = RemoteDiagnostic(
     "The remote worker could not confirm the operation. Run coco doctor --worker NAME",
 );
@@ -55,10 +78,15 @@ const CHECK_LIMITS: RemoteDiagnostic = RemoteDiagnostic(
 );
 
 pub(in crate::daemon) fn public_error(error: anyhow::Error) -> WorkerError {
-    let message = error
-        .downcast_ref::<RemoteDiagnostic>()
-        .unwrap_or(&CHECK_WORKER)
-        .0;
+    let message = error.downcast_ref::<WorkerVersionMismatch>().map_or_else(
+        || {
+            error
+                .downcast_ref::<RemoteDiagnostic>()
+                .unwrap_or(&CHECK_WORKER)
+                .0
+        },
+        WorkerVersionMismatch::hint,
+    );
     WorkerError::RemoteExecution {
         message,
         source: error.into_boxed_dyn_error(),
@@ -282,7 +310,7 @@ impl RemoteExecutors {
     ) -> Result<()> {
         let state = &self.0;
         ensure!(
-            state.enabled && state.client.server_version() == Some(NATIVE_VERSION),
+            state.enabled && state.codex_version().is_some(),
             CHECK_WORKER
         );
         let alias = state
@@ -354,7 +382,7 @@ impl RemoteExecutors {
             .verify_checkout(&slot, workspace, cwd, &route.placement)
             .await?;
         ensure!(
-            state.client.server_version() == Some(NATIVE_VERSION),
+            state.codex_version().is_some(),
             "App Server version not verified for remote execution"
         );
         let attempt = state.store.plan_remote_attempt(workspace)?;
@@ -514,7 +542,8 @@ impl RemoteExecutors {
     ) -> Result<(Route, Target<'a>)> {
         let state = &self.0;
         ensure!(
-            state.enabled && state.client.server_version() == Some(NATIVE_VERSION),
+            state.enabled
+                && state.client.server_version() == Some(wire::CodexVersion::V171.release()),
             CHECK_WORKER
         );
         let route = state
@@ -535,6 +564,10 @@ fn selected_environment(placement: &Placement, attempt: Attempt) -> WorkerExecut
 }
 
 impl State {
+    fn codex_version(&self) -> Option<wire::CodexVersion> {
+        wire::CodexVersion::from_release(self.client.server_version())
+    }
+
     async fn check_shared_files(
         &self,
         slot: &Slot,
@@ -665,6 +698,21 @@ impl<'a> Target<'a> {
             .context(CHECK_WORKER)
     }
 
+    async fn request_execution(&self, action: wire::Action) -> Result<wire::Response> {
+        let expected = self.state.codex_version().context(CHECK_WORKER)?;
+        let inspecting = matches!(action, wire::Action::Inspect { .. });
+        match link::request_version(&self.alias, self.placement.worker, action, expected).await {
+            Err(link::Error::Rejected(wire::Rejection::CodexVersionMismatch)) => {
+                Err(WorkerVersionMismatch {
+                    expected,
+                    inspecting,
+                }
+                .into())
+            }
+            result => result.context(CHECK_WORKER),
+        }
+    }
+
     async fn observe_policy(
         &self,
         attempt: Option<Attempt>,
@@ -686,13 +734,14 @@ impl<'a> Target<'a> {
             .check_shared_files(slot, &self.alias, &evidence)
             .await?;
         let response = self
-            .request(wire::Action::Reserve {
+            .request_execution(wire::Action::Reserve {
                 attempt: self.wire_attempt(attempt),
                 spec: wire::LaunchSpec {
                     paths: evidence.paths,
                     witness: attempt.witness,
                     auth_sha256: hex::encode(Sha256::digest(bearer.as_bytes())),
                     resource_policy: None,
+                    codex_version: wire::CodexVersion::default(),
                 },
             })
             .await?;
@@ -734,7 +783,7 @@ impl<'a> Target<'a> {
             // Commit before dispatch. Both success and loss are resolved by
             // exact inspection, not by sending Start again.
             let _ = self
-                .request(wire::Action::Start {
+                .request_execution(wire::Action::Start {
                     attempt: key,
                     resource_policy: limited.then_some(snapshot),
                 })
@@ -768,7 +817,10 @@ impl<'a> Target<'a> {
     async fn await_ready(&self, key: wire::Attempt) -> Result<()> {
         timeout(Duration::from_secs(12), async {
             loop {
-                match self.request(wire::Action::Inspect { attempt: key }).await? {
+                match self
+                    .request_execution(wire::Action::Inspect { attempt: key })
+                    .await?
+                {
                     wire::Response::Runtime {
                         phase: wire::Phase::Admitted,
                         port: Some(1..=u16::MAX),

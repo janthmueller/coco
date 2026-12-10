@@ -4,7 +4,7 @@ use super::*;
 use crate::domain::hooks::HookDeliveryState;
 use crate::domain::transfer_stop::{FileIdentity, KernelIdentity, ScopeIdentity};
 use crate::domain::workspace_transfer::{
-    Participant, SourceTransferPhase, TargetTransferPhase, TransferDestination, TransferIdentity,
+    SourceTransferPhase, TargetTransferPhase, TransferDestination,
 };
 use crate::store::tests::{ready_workspace, repository};
 
@@ -24,30 +24,22 @@ fn durable_release_and_activation_replay_without_reopening_either_hold() {
         .register_repository(&repository(Path::new("/fixture-target")))
         .unwrap();
     let workspace = ready_workspace(&source, &repository_source.id, "source");
-    let target_workspace = Uuid::new_v4();
-    let identity = TransferIdentity {
-        id: Uuid::new_v4(),
-        source: Participant {
-            coordinator: source.transfer_authority().unwrap(),
-            workspace: workspace.id.clone(),
-        },
-        target: Participant {
-            coordinator: target.transfer_authority().unwrap(),
-            workspace: target_workspace.to_string(),
-        },
-        target_repository: None,
-    };
+    let transfer = Uuid::new_v4();
     source
         .reserve_transfer_source(
-            identity.id,
+            transfer,
             &workspace,
             TransferDestination {
-                coordinator_id: identity.target.coordinator,
-                workspace_id: target_workspace,
+                coordinator_id: target.transfer_authority().unwrap(),
+                workspace_id: Uuid::new_v4(),
                 repository: None,
+                codex_version: Default::default(),
             },
             None,
         )
+        .unwrap();
+    let (_, _, identity) = source
+        .inspect_transfer_source(transfer, &workspace.id)
         .unwrap();
     let intent = source
         .begin_local_transfer_stop(identity.id, &workspace.id, scope())

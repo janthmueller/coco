@@ -12,7 +12,9 @@ use super::{
     transfer_target::{TargetImport, staging},
 };
 use crate::domain::transfer_stop::SourceStop;
-use crate::domain::workspace_transfer::{HandoffProof, SignedHandoff, SnapshotDigest};
+use crate::domain::workspace_transfer::{
+    HandoffProof, MoveCodexVersion, SignedHandoff, SnapshotDigest,
+};
 use crate::protocol::{
     LocalTransferHandoffParams as Request, LocalTransferHandoffResult as Outcome, RepositoryScope,
 };
@@ -65,6 +67,9 @@ impl Coordinator {
                 keys.verify_peer_hello(&hello)
                     .await
                     .map_err(snapshot_error)?;
+                if !hello.proof.cancellation_only {
+                    self.require_matching_peer_release(hello.proof.codex_version)?;
+                }
                 Ok(Outcome::PeerVerified)
             }
             Request::Map { request } => self.map_transfer_target(keys, request, None).await,
@@ -103,6 +108,21 @@ impl Coordinator {
                 self.cancel_handoff_target(keys, receipt, None).await
             }
         }
+    }
+
+    fn require_matching_peer_release(
+        &self,
+        destination: MoveCodexVersion,
+    ) -> Result<(), CoordinatorError> {
+        let source = self.worker.transfer_version();
+        if source == Some(destination) {
+            return Ok(());
+        }
+        let source = source.map_or("unverified", MoveCodexVersion::release);
+        Err(CoordinatorError::InvalidParams(format!(
+            "Move requires the same verified Codex release on both homes (source: {source}, destination: {})",
+            destination.release(),
+        )))
     }
 
     fn existing_move_identity(&self) -> Result<Uuid, CoordinatorError> {
@@ -165,6 +185,7 @@ impl Coordinator {
             .await
             .map_err(snapshot_error)?;
         if !released {
+            self.require_move_version(proof.identity.codex_version)?;
             let SourceStop::Confirmed(intent) =
                 self.store.source_stop(proof.identity.id, workspace_id)?
             else {
@@ -274,6 +295,7 @@ impl Coordinator {
         {
             return Err(StoreError::WorkspaceTransferConflict.into());
         }
+        self.require_move_version(identity.codex_version)?;
         let Some(TargetStage::Verified { copy_digest, .. }) =
             self.store.transfer_target_stage(identity, digest)?
         else {

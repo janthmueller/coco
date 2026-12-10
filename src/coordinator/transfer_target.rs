@@ -117,9 +117,9 @@ impl Coordinator {
             }
             None => (),
         }
-        if !self.worker.supports_transfer_probe() {
+        if self.worker.transfer_probe_version().await? != identity.codex_version {
             return Err(blocked(
-                "verified Codex 0.171.0 target probe is unavailable",
+                "the destination has no verified Codex probe matching this move's release",
             ));
         }
         staging::reject_existing(&path)?;

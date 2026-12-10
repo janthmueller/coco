@@ -11,7 +11,7 @@ mod netns;
 mod reconnect;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires explicit SSH opt-in, Linux user systemd, cgroup v2, bubblewrap, OpenSSH, tmux and Codex 0.171.0; no model"]
+#[ignore = "requires explicit SSH opt-in, Linux user systemd, cgroup v2, bubblewrap, OpenSSH, tmux and Codex 0.171.0 or 0.175.0; no model"]
 async fn real_ssh_worker_fences_tunnel_loss_during_jump() -> Result<()> {
     run_scenario(
         Scenario::Stop,
@@ -21,7 +21,7 @@ async fn real_ssh_worker_fences_tunnel_loss_during_jump() -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires explicit SSH opt-in, Linux user systemd, cgroup v2, bubblewrap, OpenSSH and Codex 0.171.0; no model"]
+#[ignore = "requires explicit SSH opt-in, Linux user systemd, cgroup v2, bubblewrap, OpenSSH and Codex 0.171.0 or 0.175.0; no model"]
 async fn real_ssh_worker_reconnects_to_the_same_native_executor() -> Result<()> {
     run_scenario(
         Scenario::Reconnect(reconnect::Finish::AfterReconnect),
@@ -31,7 +31,7 @@ async fn real_ssh_worker_reconnects_to_the_same_native_executor() -> Result<()> 
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires explicit SSH opt-in, Linux user systemd, cgroup v2, bubblewrap, OpenSSH and Codex 0.171.0; no model"]
+#[ignore = "requires explicit SSH opt-in, Linux user systemd, cgroup v2, bubblewrap, OpenSSH and Codex 0.171.0 or 0.175.0; no model"]
 async fn real_ssh_worker_reconnect_preserves_uncertainty_for_disconnected_exit() -> Result<()> {
     run_scenario(
         Scenario::Reconnect(reconnect::Finish::WhileDisconnected),
@@ -58,7 +58,7 @@ impl Scenario {
 
 async fn run_scenario(scenario: Scenario, test: &str) -> Result<()> {
     if !(env::var("COCO_RUN_REMOTE_SSH_PROOF").as_deref() == Ok("1") || netns::selected())
-        || !selected_contract()?
+        || !selected_worker_contract()?
     {
         return Ok(());
     }
@@ -75,6 +75,7 @@ async fn run_scenario(scenario: Scenario, test: &str) -> Result<()> {
     let worker = root.join("worker");
     let paths = fixture_paths(&root);
     let installation = prepare(&root, &paths).await?;
+    verify_codex_version(&binary, &paths).await?;
     let host = host::Host::start(&root, &shared, &worker, &binary).await?;
     let result = async {
         host.peer.verify_login(&installation).await?;

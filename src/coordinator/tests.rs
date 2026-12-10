@@ -205,6 +205,7 @@ struct FakeWorker {
     remote_transfer_stop: StdMutex<Option<workspace_transfers::RemoteStopFixture>>,
     transfer_history: StdMutex<std::collections::VecDeque<Vec<u8>>>,
     transfer_fixture: bool,
+    transfer_version: StdMutex<crate::domain::workspace_transfer::MoveCodexVersion>,
     transfer_adoptions: std::sync::atomic::AtomicUsize,
     failed_thread_reads: StdMutex<Vec<String>>,
     fail_thread_start: bool,
@@ -985,8 +986,18 @@ impl WorkerRuntime for FakeWorker {
         }))
     }
 
-    fn supports_transfer_probe(&self) -> bool {
-        self.transfer_fixture
+    fn transfer_version(&self) -> Option<crate::domain::workspace_transfer::MoveCodexVersion> {
+        Some(*self.transfer_version.lock().unwrap())
+    }
+
+    async fn transfer_probe_version(
+        &self,
+    ) -> Result<crate::domain::workspace_transfer::MoveCodexVersion, WorkerError> {
+        self.transfer_version()
+            .filter(|_| self.transfer_fixture)
+            .ok_or(WorkerError::RuntimeStopBlocked(
+                "the fixture's native Move verifier is unavailable",
+            ))
     }
 
     async fn probe_transfer_history(

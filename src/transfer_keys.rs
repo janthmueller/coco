@@ -313,6 +313,7 @@ mod tests {
                 source: part(),
                 target: part(),
                 target_repository: Some(repository),
+                codex_version: crate::domain::workspace_transfer::MoveCodexVersion::V175,
             },
             digest: [0; 32],
             verification_id: Uuid::new_v4(),

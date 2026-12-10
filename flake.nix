@@ -326,6 +326,11 @@
           coco = cocoPackage;
         };
 
+        # Explicit opt-in; flake check and the ordinary CI gates do not run VMs.
+        legacyPackages = pkgs.lib.optionalAttrs (system == "x86_64-linux") {
+          move-vm-proof = pkgs.callPackage ./tests/vm/move { coco = cocoPackage; };
+        };
+
         apps = {
           default = binaryApp "coco" "Run the CoCo CLI";
           coco = binaryApp "coco" "Run the CoCo CLI";

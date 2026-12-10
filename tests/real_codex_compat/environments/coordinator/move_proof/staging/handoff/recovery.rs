@@ -90,9 +90,10 @@ pub(super) async fn recover_after_failed_install(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "explicit local handoff proof; uses Linux user systemd and Codex 0.171.0 against a scripted provider"]
+#[ignore = "explicit local handoff proof; uses Linux user systemd and Codex 0.171.0 or 0.175.0 against a scripted provider"]
 async fn cancelled_confirmed_transfer_can_send_again_at_its_original_source() -> Result<()> {
-    if env::var("COCO_RUN_LOCAL_HANDOFF_PROOF").as_deref() != Ok("1") || !selected_contract()? {
+    if env::var("COCO_RUN_LOCAL_HANDOFF_PROOF").as_deref() != Ok("1") || !selected_move_contract()?
+    {
         return Ok(());
     }
     let fixture = MoveFixture::new().await?;

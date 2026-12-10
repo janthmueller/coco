@@ -51,39 +51,13 @@ pub(super) fn overrides(
         // has no direct OS access; restrictions apply to its nested tools.
         "features.code_mode_host=true".into(),
     ];
-    // Native 0.166.0 can apply legacy aliases after canonical entries.
-    // Disable both spellings so inherited settings cannot restore authority.
-    for feature in [
-        "shell_tool",
-        "js_repl",
-        "view_image",
-        "code_mode",
-        "agent_message_board",
-        "agent_message_board_mcp",
-        "multi_environment_mcp",
-        "tui_extensions_statusline",
-        "multi_agent",
-        "multi_agent_v2",
-        "hooks",
-        "memories",
-        "memory_tool",
-        "external_agent_memory_import",
-        "plugins",
-        "apps",
-        "connectors",
-        "recommended_plugins",
-        "remote_plugin",
-        "skill_mcp_dependency_install",
-        "tool_suggest",
-        "image_generation",
-        "request_permissions_tool",
-        "computer_use",
-        "browser_use",
-        "browser_use_external",
-        "browser_use_full_cdp_access",
-    ] {
-        overrides.push(format!("features.{feature}=false"));
+    if confirms_changes(args) {
+        // Shared stdio discovery can negotiate a connection without form
+        // elicitation. CoCo's confirmed mutations need a client session that
+        // can display the server's review before any change is dispatched.
+        overrides.push("features.mcp_connection_sharing=false".into());
     }
+    restrict_native_features(&mut overrides);
     let mut servers = toml::Table::new();
     for server in &prepared.mcp_servers {
         ensure!(
@@ -132,6 +106,42 @@ pub(super) fn overrides(
     Ok(overrides)
 }
 
+fn restrict_native_features(overrides: &mut Vec<String>) {
+    // Native 0.166.0 can apply legacy aliases after canonical entries.
+    // Disable both spellings so inherited settings cannot restore authority.
+    for feature in [
+        "shell_tool",
+        "js_repl",
+        "view_image",
+        "code_mode",
+        "agent_message_board",
+        "agent_message_board_mcp",
+        "multi_environment_mcp",
+        "tui_extensions_statusline",
+        "multi_agent",
+        "multi_agent_v2",
+        "hooks",
+        "memories",
+        "memory_tool",
+        "external_agent_memory_import",
+        "plugins",
+        "apps",
+        "connectors",
+        "recommended_plugins",
+        "remote_plugin",
+        "skill_mcp_dependency_install",
+        "tool_suggest",
+        "image_generation",
+        "request_permissions_tool",
+        "computer_use",
+        "browser_use",
+        "browser_use_external",
+        "browser_use_full_cdp_access",
+    ] {
+        overrides.push(format!("features.{feature}=false"));
+    }
+}
+
 fn disabled_server(transport: McpTransportKind, coco: &Path) -> Result<Value> {
     // Native config validates transports even for disabled registrations.
     // A hidden project entry has no effective transport before trust, so
@@ -161,6 +171,7 @@ fn server_config(
     args: &AiArgs,
     coco: &Path,
 ) -> Result<Value> {
+    let confirm = confirms_changes(args);
     let mut arguments = vec!["mcp", "serve", "--repository", utf8(&repository.path)?]
         .into_iter()
         .map(|value| Value::String(value.into()))
@@ -177,7 +188,7 @@ fn server_config(
             ]
             .map(|value| Value::String(value.into())),
         );
-        if args.approval == AiApproval::Ask {
+        if confirm {
             arguments.push(Value::String("--confirm-changes".into()));
         }
     }
@@ -189,11 +200,10 @@ fn server_config(
         "workspaces.close",
         "workspaces.reopen",
     ];
-    let safe_tools = READ_TOOLS.iter().copied().chain(
-        confirmed
-            .into_iter()
-            .filter(|_| !args.read_only && args.approval == AiApproval::Ask),
-    );
+    let safe_tools = READ_TOOLS
+        .iter()
+        .copied()
+        .chain(confirmed.into_iter().filter(|_| confirm));
     let tools = safe_tools
         .map(|tool| {
             (
@@ -238,6 +248,10 @@ fn server_config(
             ])),
         ),
     ])))
+}
+
+fn confirms_changes(args: &AiArgs) -> bool {
+    !args.read_only && args.approval == AiApproval::Ask
 }
 
 fn setting(name: &str, value: Value) -> String {

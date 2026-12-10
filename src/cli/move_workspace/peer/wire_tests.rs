@@ -1,5 +1,70 @@
 use super::*;
+use crate::domain::workspace_transfer::{
+    CancellationProof, HandoffProof, Participant, TransferIdentity,
+};
 use wire::{MAX_FRAME_TEST_BYTES, eof, read, write};
+
+#[test]
+fn cancellation_only_is_not_a_check_prepare_or_activate_session() {
+    let participant = || Participant {
+        coordinator: Uuid::new_v4(),
+        workspace: Uuid::new_v4().to_string(),
+    };
+    let identity = TransferIdentity {
+        id: Uuid::new_v4(),
+        source: participant(),
+        target: participant(),
+        target_repository: None,
+        codex_version: MoveCodexVersion::V175,
+    };
+    let digest = [1; 32];
+    let cancel = Operation::Control {
+        action: Control::Cancel {
+            receipt: SignedCancellation {
+                proof: CancellationProof {
+                    identity: identity.clone(),
+                    digest,
+                },
+                signature: "fixture".into(),
+            },
+        },
+    };
+    assert!(operation_allowed(false, true, &cancel));
+    assert!(!operation_allowed(true, true, &cancel));
+    let non_cancellations = [
+        Operation::Check {
+            check: TransferPeerCheck {
+                workspace: "test/fixture".into(),
+                anchor: "1".repeat(40),
+            },
+        },
+        Operation::Prepare {
+            request: TransferPeerPreparation {
+                transfer_id: identity.id,
+                sha256: hex::encode(digest),
+                workspace: "test/fixture".into(),
+                anchor: "1".repeat(40),
+            },
+            size: 1,
+        },
+        Operation::Control {
+            action: Control::Activate {
+                grant: SignedHandoff {
+                    proof: HandoffProof {
+                        identity,
+                        digest,
+                        verification_id: Uuid::new_v4(),
+                        mapping_id: Uuid::new_v4(),
+                    },
+                    signature: "fixture".into(),
+                },
+            },
+        },
+    ];
+    for operation in non_cancellations {
+        assert!(!operation_allowed(false, true, &operation));
+    }
+}
 
 #[tokio::test]
 async fn commands_are_closed_framed_and_bounded() {

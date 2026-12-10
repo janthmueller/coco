@@ -243,6 +243,7 @@ async fn stopped_transfer_can_cancel_after_restart_only_with_current_evidence() 
             workspace: source.destination.workspace_id.to_string(),
         },
         target_repository: None,
+        codex_version: source.destination.codex_version,
     };
 
     source.set_observation(ScopeObservation::Replaced);

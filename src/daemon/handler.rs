@@ -490,7 +490,7 @@ impl DaemonHandler {
                 let params = decode::<WorkerDoctorParams>(params)?;
                 let report = self
                     .workers
-                    .diagnose(&params.worker)
+                    .diagnose(&params.worker, self.doctor.codex_version())
                     .await
                     .map_err(|source| {
                         let code = match source {

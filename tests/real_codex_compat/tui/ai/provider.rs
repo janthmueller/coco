@@ -21,50 +21,36 @@ impl Provider {
             ),
         )?;
         let task = tokio::spawn(async move {
-            for index in 0..7 {
+            for index in 0..9 {
                 let (stream, _) = timeout(COMPATIBILITY_TIMEOUT, listener.accept()).await??;
                 let mut stream = BufReader::new(stream);
                 let body = timeout(COMPATIBILITY_TIMEOUT, read_body(&mut stream)).await??;
-                if matches!(index, 1 | 3 | 4) {
-                    let results = body["input"]
-                        .as_array()
-                        .context("input missing")?
-                        .iter()
-                        .filter(|item| {
-                            item.get("call_id").is_some() && item.get("output").is_some()
-                        })
-                        .map(|item| item["output"].clone())
-                        .collect::<Vec<_>>();
-                    ensure!(
-                        results
-                            .iter()
-                            .any(|value| value.to_string().contains("configured")),
-                        "native tool did not configure a workspace: {}",
-                        serde_json::to_string(&results)?
-                    );
-                }
-                if index == 6 {
-                    let output = body["input"]
-                        .as_array()
-                        .context("input missing")?
-                        .iter()
-                        .filter_map(|item| item.get("output"))
-                        .map(Value::to_string)
-                        .collect::<String>();
-                    ensure!(
-                        output.contains("human-approved"),
-                        "read-only tool did not return the prepared workspace: {output}"
-                    );
-                }
                 let item = match index {
-                    0 => call(&body, 1, "human-approved", "ai-approval-check")?,
-                    2 => call(&body, 1, "auto-created", "ai-auto-frontend")?,
-                    3 => call(&body, 2, "auto-created", "ai-auto-backend")?,
-                    5 => readonly_call(&body)?,
-                    _ => {
-                        json!({"type":"message", "id":format!("msg-{index}"), "role":"assistant", "status":"completed",
-                        "content":[{"type":"output_text", "text":match index { 1 => "AI approval fixture finished", 6 => "AI readonly fixture finished", _ => "AI multi-repository fixture finished" }, "annotations":[]}]})
+                    0 => call(&body, 1, APPROVAL.workspace, APPROVAL.operation_id)?,
+                    1 => {
+                        expect_result(&body, APPROVAL.operation_id, "configured")?;
+                        completed(index, APPROVAL.completion)
                     }
+                    2 => call(&body, 1, DENIAL.workspace, DENIAL.operation_id)?,
+                    3 => {
+                        expect_result(&body, DENIAL.operation_id, "CONFIRMATION_CANCELLED")?;
+                        completed(index, DENIAL.completion)
+                    }
+                    4 => call(&body, 1, "auto-created", "ai-auto-frontend")?,
+                    5 => {
+                        expect_result(&body, "ai-auto-frontend", "configured")?;
+                        call(&body, 2, "auto-created", "ai-auto-backend")?
+                    }
+                    6 => {
+                        expect_result(&body, "ai-auto-backend", "configured")?;
+                        completed(index, "AI multi-repository fixture finished")
+                    }
+                    7 => readonly_call(&body)?,
+                    8 => {
+                        expect_result(&body, "readonly", APPROVAL.workspace)?;
+                        completed(index, "AI readonly fixture finished")
+                    }
+                    _ => unreachable!("outside the scripted responses"),
                 };
                 let response = events(index, item);
                 let header = format!(
@@ -96,6 +82,27 @@ impl Drop for Provider {
             task.abort();
         }
     }
+}
+
+fn expect_result(body: &Value, operation_id: &str, expected: &str) -> Result<()> {
+    let call_id = format!("call-{operation_id}");
+    let output = body["input"]
+        .as_array()
+        .context("input missing")?
+        .iter()
+        .filter(|item| item["call_id"] == call_id.as_str())
+        .find_map(|item| item.get("output"))
+        .with_context(|| format!("missing native result for {call_id}"))?;
+    ensure!(
+        output.to_string().contains(expected),
+        "expected {expected} for {call_id}, got {output}"
+    );
+    Ok(())
+}
+
+fn completed(index: usize, marker: &str) -> Value {
+    json!({"type":"message", "id":format!("msg-{index}"), "role":"assistant", "status":"completed",
+        "content":[{"type":"output_text", "text":marker, "annotations":[]}]})
 }
 
 async fn read_body(stream: &mut BufReader<TcpStream>) -> Result<Value> {

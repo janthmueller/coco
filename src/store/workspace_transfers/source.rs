@@ -77,6 +77,7 @@ impl Store {
                     workspace: to.workspace_id.to_string(),
                 },
                 target_repository: to.repository,
+                codex_version: to.codex_version,
             };
             transaction.execute(
                 "INSERT INTO workspace_transfers(transfer_id, workspace_id, identity, phase)
@@ -192,6 +193,7 @@ fn matching_reservation(
         || saved.target.coordinator != to.coordinator_id
         || saved.target.workspace != to.workspace_id.to_string()
         || saved.target_repository != to.repository
+        || saved.codex_version != to.codex_version
     {
         return Err(StoreError::WorkspaceTransferConflict);
     }

@@ -44,6 +44,7 @@ impl Coordinator {
                 nonce,
                 expected_target,
                 check_only,
+                cancellation_only,
             } => {
                 self.peer_hello(
                     keys,
@@ -53,6 +54,8 @@ impl Coordinator {
                         source,
                         target: local,
                         repository: params.expected_repository,
+                        codex_version: Default::default(),
+                        cancellation_only,
                     },
                     expected_target,
                     check_only,
@@ -109,28 +112,29 @@ impl Coordinator {
         &self,
         keys: &TransferKeys,
         target: &TargetImport,
-        proof: PeerHello,
+        mut proof: PeerHello,
         expected_target: Option<Uuid>,
         check_only: bool,
     ) -> Result<Reply, CoordinatorError> {
-        if proof.nonce.is_nil() || expected_target.is_some_and(|id| id != proof.target) {
+        if proof.nonce.is_nil()
+            || expected_target.is_some_and(|id| id != proof.target)
+            || (proof.cancellation_only && (check_only || expected_target != Some(proof.target)))
+        {
             return Err(StoreError::WorkspaceTransferConflict.into());
         }
-        if !self.worker.supports_transfer_probe() {
-            return Err(blocked(
-                "verified Codex 0.171.0 target probe is unavailable",
-            ));
+        if !proof.cancellation_only {
+            proof.codex_version = self.worker.transfer_probe_version().await?;
+            let directory = target.directory.clone();
+            blocking(move || {
+                if check_only {
+                    crate::transfer_files::check_directory_layout(&directory)
+                } else {
+                    crate::transfer_files::prepare_directory(&directory)
+                }
+                .map_err(snapshot_error)
+            })
+            .await?;
         }
-        let directory = target.directory.clone();
-        blocking(move || {
-            if check_only {
-                crate::transfer_files::check_directory_layout(&directory)
-            } else {
-                crate::transfer_files::prepare_directory(&directory)
-            }
-            .map_err(snapshot_error)
-        })
-        .await?;
         let hello = keys.sign_peer_hello(proof).await.map_err(snapshot_error)?;
         Ok(Reply::Hello { hello })
     }

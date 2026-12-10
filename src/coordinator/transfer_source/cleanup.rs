@@ -82,6 +82,7 @@ impl Coordinator {
         {
             return Err(StoreError::WorkspaceTransferConflict.into());
         }
+        self.require_move_version(archive.header.identity.codex_version)?;
         self.validate_cleanup_location(repository, &workspace)?;
         let mut dependents = Vec::new();
         self.append_context_reference_blockers(&workspace, true, &mut dependents)?;

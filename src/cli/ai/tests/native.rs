@@ -19,20 +19,24 @@ async fn installed_codex_cannot_reenable_apps_or_memories_through_legacy_aliases
         crate::codex_compat::is_verified(parse_version(&version, "codex-cli ").as_deref()),
         "this proof requires a verified Codex release"
     );
-    let original = "check_for_update_on_startup=false\n[features]\napps=false\nconnectors=true\nmemories=false\nmemory_tool=true\njs_repl=true\nview_image=true\nagent_message_board=true\nagent_message_board_mcp=true\nmulti_environment_mcp=true\ntui_extensions_statusline=true\n";
+    let original = "check_for_update_on_startup=false\n[features]\napps=false\nconnectors=true\nmemories=false\nmemory_tool=true\njs_repl=true\nview_image=true\nagent_message_board=true\nagent_message_board_mcp=true\nmulti_environment_mcp=true\ntui_extensions_statusline=true\nmcp_connection_sharing=true\n";
     let config_file = prepared.codex_home.join("config.toml");
     std::fs::write(&config_file, original)?;
     let mut inherited = Command::new(&program);
     inherited.args(["features", "list"]);
     let inherited = probe(inherited, temp.path(), &prepared.codex_home).await?;
-    for feature in ["apps", "memories"] {
+    for feature in ["apps", "memories", "mcp_connection_sharing"] {
         let actual = resolved_feature(&inherited, feature);
         ensure!(
             actual == Some(true),
             "fixture did not reproduce inherited {feature}: {actual:?}"
         );
     }
-    for extra in [vec![], vec!["--approval", "auto"], vec!["--read-only"]] {
+    for (extra, shared_mcp) in [
+        (vec![], false),
+        (vec!["--approval", "auto"], true),
+        (vec!["--read-only"], true),
+    ] {
         // Exercise the actual launcher arguments, not a synthetic TOML merge.
         // `features list` does not start a conversation or an MCP subprocess.
         let mut command = launch_command(
@@ -44,6 +48,10 @@ async fn installed_codex_cannot_reenable_apps_or_memories_through_legacy_aliases
         )?;
         command.args(["features", "list"]);
         let output = probe(command, temp.path(), &prepared.codex_home).await?;
+        ensure!(
+            resolved_feature(&output, "mcp_connection_sharing") == Some(shared_mcp),
+            "native MCP sharing did not match the confirmation mode in {extra:?}"
+        );
         for feature in [
             "apps",
             "memories",

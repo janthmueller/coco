@@ -16,10 +16,21 @@ const SECOND_INPUT: &str = "Preserve this second workspace move fixture message"
 const FIRST_ANSWER: &str = "First workspace move fixture reply.";
 const SECOND_ANSWER: &str = "Second workspace move fixture reply.";
 
+fn selected_move_contract() -> Result<bool> {
+    require_explicit_opt_in()?;
+    let expected = codex_compat::expected_version();
+    ensure!(
+        matches!(expected.as_str(), "codex-cli 0.171.0" | "codex-cli 0.175.0"),
+        "workspace Move proof requires Codex 0.171.0 or 0.175.0, got {expected}"
+    );
+    Ok(true)
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires explicit workspace move proof and Codex 0.171.0; no model"]
+#[ignore = "requires explicit workspace move proof and Codex 0.171.0 or 0.175.0; no model"]
 async fn native_conversation_continuation_in_an_independent_home() -> Result<()> {
-    if env::var("COCO_RUN_WORKSPACE_MOVE_PROOF").as_deref() != Ok("1") || !selected_contract()? {
+    if env::var("COCO_RUN_WORKSPACE_MOVE_PROOF").as_deref() != Ok("1") || !selected_move_contract()?
+    {
         return Ok(());
     }
     let fixture = MoveFixture::new().await?;

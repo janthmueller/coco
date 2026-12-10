@@ -75,7 +75,7 @@ impl State {
     ) -> Result<()> {
         ensure!(
             self.enabled
-                && self.client.server_version() == Some(NATIVE_VERSION)
+                && self.codex_version().is_some()
                 && running.attempt.stage == Stage::Registered
                 && !running.ready()
                 && self

@@ -20,7 +20,7 @@ fn footer_applicable(expected: &str) -> Result<bool> {
         "unverified native footer baseline"
     );
     match version {
-        Some("0.171.0") => Ok(true),
+        Some("0.171.0" | "0.175.0") => Ok(true),
         Some("0.166.0" | "0.169.0") => Ok(false),
         // Extending general compatibility must not silently skip review of a
         // new release's independent footer contract.
@@ -33,12 +33,14 @@ fn footer_applicability_skips_verified_older_releases_but_rejects_unverified_one
     for version in verified_releases::VERIFIED_VERSIONS {
         assert_eq!(
             footer_applicable(&format!("codex-cli {version}")).unwrap(),
-            *version == "0.171.0"
+            matches!(*version, "0.171.0" | "0.175.0")
         );
     }
     for unknown in [
         "codex-cli 0.170.0",
         "codex-cli 0.172.0",
+        "codex-cli 0.174.0",
+        "codex-cli 0.175.0-alpha.1",
         "codex-cli 0.171.0-custom",
         "0.171.0",
     ] {
@@ -47,14 +49,14 @@ fn footer_applicability_skips_verified_older_releases_but_rejects_unverified_one
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires COCO_RUN_REAL_CODEX_COMPAT=1, Codex 0.171.0 and tmux; real native footer, shell-only history, no model"]
+#[ignore = "requires COCO_RUN_REAL_CODEX_COMPAT=1, verified footer version and tmux; real native footer, shell-only history, no model"]
 async fn native_remote_footer_renders_the_exact_workspace_and_survives_unavailable_coco()
 -> Result<()> {
     require_explicit_opt_in()?;
     let expected = codex_compat::expected_version();
     if !footer_applicable(&expected)? {
         eprintln!(
-            "Skipping native statusline proof for {expected}: extension is verified only on 0.171.0; the baseline compatibility tests still apply."
+            "Skipping native statusline proof for {expected}: the extension is verified on 0.171.0 and 0.175.0; the baseline compatibility tests still apply."
         );
         return Ok(());
     }

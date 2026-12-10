@@ -307,6 +307,7 @@ fn transfer_destination() -> TransferDestination {
         coordinator_id: Uuid::new_v4(),
         workspace_id: Uuid::new_v4(),
         repository: None,
+        codex_version: Default::default(),
     }
 }
 

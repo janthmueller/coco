@@ -493,7 +493,20 @@ impl Transfer<'_> {
                 return Ok(());
             }
         }
-        let remote = plan.open().await?;
+        let remote = plan.open().await;
+        let remote = if let Some(saved) = &saved {
+            let release = saved.codex_version.release();
+            let remote = remote.with_context(|| {
+                format!("could not open the saved move (requires Codex {release} on both homes)")
+            })?;
+            ensure!(
+                remote.codex_version == saved.codex_version,
+                "this move was started with Codex {release}; use that release on both homes and retry with the same transfer ID"
+            );
+            remote
+        } else {
+            remote?
+        };
         let id = self.id;
         if origin.is_none() {
             eprintln!("Transfer ID: {id}");
@@ -562,6 +575,7 @@ impl Transfer<'_> {
             coordinator_id: remote.id,
             workspace_id,
             repository: remote.repository.clone(),
+            codex_version: remote.codex_version,
         };
         match self.source(Step::Reserve { destination }).await? {
             SourceState::Reserved => (),
@@ -574,6 +588,7 @@ impl Transfer<'_> {
         ensure!(
             identity.target.coordinator == remote.id
                 && identity.target.workspace == workspace_id.to_string()
+                && identity.codex_version == remote.codex_version
                 && identity.target_repository == remote.repository,
             "the saved transfer belongs to another destination"
         );
@@ -704,7 +719,7 @@ impl Transfer<'_> {
                 bail!("cocod did not certify the saved cancellation");
             };
             async {
-                let remote = target
+                target
                     .plan(
                         args,
                         Connect {
@@ -719,9 +734,8 @@ impl Transfer<'_> {
                         &mut None,
                     )
                     .await?
-                    .open()
-                    .await?;
-                remote.cancel(receipt).await
+                    .cancel(receipt)
+                    .await
             }
             .await
             .context("source cancellation is saved; target acknowledgement is still missing")?;

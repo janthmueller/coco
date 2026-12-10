@@ -9,11 +9,11 @@ const RESULT: &str = "Moved worktree verified on the selected worker.";
 const WORKER_MARKER: &str = "moved-worktree-in-worker";
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires explicit move and worker-route opt-in, Linux user systemd, tmux and Codex 0.171.0; no model"]
+#[ignore = "requires explicit move and worker-route opt-in, Linux user systemd, tmux and Codex 0.171.0 or 0.175.0; no model"]
 async fn moved_context_jumps_and_runs_on_the_destination_worker() -> Result<()> {
     if env::var("COCO_RUN_WORKSPACE_MOVE_PROOF").as_deref() != Ok("1")
         || env::var("COCO_RUN_REMOTE_ROUTE_PROOF").as_deref() != Ok("1")
-        || !selected_contract()?
+        || !selected_move_contract()?
     {
         return Ok(());
     }
